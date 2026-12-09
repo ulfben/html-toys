@@ -492,8 +492,9 @@ const GESTURES = [circling, creeping, shaking, holding];
 
 // 'input' tells behaviour that someone is there: kind is 'move', 'press' or 'key'.
 addEventListener('pointermove', e => {
-  const t = now(), dx = e.clientX - pointer.x, dy = e.clientY - pointer.y;
-  pointer.speed = Math.hypot(dx, dy) / Math.max(t - pointer.t, 1e-3);
+  const t = now(), dx = e.clientX - pointer.x, dy = e.clientY - pointer.y, gap = t - pointer.t;
+  // after a pause, judge the move as if it took one frame: a small nudge is slow, a big jump is fast
+  pointer.speed = Math.hypot(dx, dy) / (gap > .1 ? 1 / 60 : Math.max(gap, 1e-3));
   pointer.x = e.clientX; pointer.y = e.clientY; pointer.t = t;
   pointer.eye = toEye(e.clientX, e.clientY); pointer.lastMove = t;
   for (const g of GESTURES) g.sample?.(pointer, t);
@@ -538,7 +539,7 @@ const E = {
   spin: 0, spinDir: 1, wasDizzy: false, shakeOff: -99,
   squeezed: false, squeeze: 0, lastGrumble: -99,
 };
-const sleep = {level: 0, asleep: false, lastInput: 0, nextZ: 0, zs: [], peek: 0, peekUntil: 0};
+const sleep = {level: 0, asleep: false, since: 0, lastInput: 0, nextZ: 0, zs: [], peek: 0, peekUntil: 0};
 const PEEK_SPEED = 350;   // css px/s: moving slower than this, a sleeping eye only peeks
 
 function blink(t) { if (t - E.blinkStart > .25) E.blinkStart = t; }
@@ -552,7 +553,7 @@ function wake(t) {
   if (sleep.asleep || sleep.level > .4) { feel('fear', 1); sleep.zs.length = 0; }
   sleep.asleep = false; sleep.level = 0; sleep.lastInput = t;
 }
-function fallAsleep(t) { sleep.level = 1; sleep.asleep = true; sleep.nextZ = t + .4; }
+function fallAsleep(t) { sleep.level = 1; sleep.asleep = true; sleep.since = t; sleep.nextZ = t + .4; }
 
 function updateSleep(t, dt) {
   if (!sleep.asleep && t - sleep.lastInput > SLEEP_AFTER) {
@@ -602,6 +603,7 @@ function moveEyes(t, dt) {
   if (jump > .03 && t - E.lastFix > .05) {
     if (jump > .3 && Math.random() < .25 && !reduced) blink(t);
     E.fix = [...E.target]; E.lastFix = t;
+    bus.emit('saccade', t);
   }
   if (!reduced && t > E.nextMicro) {
     E.fix = [E.fix[0] + rnd(-.01, .01), E.fix[1] + rnd(-.006, .006)];
@@ -731,7 +733,7 @@ function feedKey(key) {
 
 // For the curious, and for testing: try eye.help() in the console.
 window.eye = {
-  help() { console.log('eye.sleep()  eye.wake()  eye.poke()  eye.spin(dir)  eye.say(text)  eye.mood'); },
+  help() { console.log('eye.sleep()  eye.wake()  eye.poke()  eye.spin(dir)  eye.say(text)  eye.iris(text)  eye.ascii()  eye.mood'); },
   sleep() { fallAsleep(now()); },
   wake() { wake(now()); },
   poke() { bus.emit('poke', {x: rnd(-.3, .3), y: rnd(-.1, .1), t: now()}); },
@@ -741,7 +743,100 @@ window.eye = {
 };
 
 /* =====================================================================
-   12. Render loop
+   12. Messages
+   Words hidden in the render, for people who look closely.
+   ===================================================================== */
+const pick = list => list[Math.floor(Math.random() * list.length)];
+
+// Now and then, when the eye holds still, a phrase appears around the iris.
+const IRIS_PHRASES = ['i see you', 'hello there', 'look closer', 'still here', 'made by ulf', 'blink first'];
+let irisPhrase = null, irisPinnedUntil = 0;   // eye.iris() pins a phrase for a few seconds
+bus.on('saccade', t => { if (t > irisPinnedUntil) irisPhrase = Math.random() < .3 ? pick(IRIS_PHRASES) : null; });
+
+function drawIrisText(t, open) {
+  const held = t - E.lastFix, pinned = t < irisPinnedUntil;
+  if (!irisPhrase || (!pinned && held < 1.8) || open < .8 || dizziness() > 0) return;
+  const alpha = pinned ? 1 : Math.min(1, (held - 1.8) / .6), r = .26;
+  const [c0] = cellOf(E.gaze[0], 0), n = irisPhrase.length;
+  // one letter per column, riding the top arc of the iris
+  [...irisPhrase].forEach((chr, i) => {
+    const col = c0 - (n >> 1) + i;
+    const dx = ((col + .5) * cw - cx) / scale - E.gaze[0];
+    if (Math.abs(dx) >= r) return;
+    const [, row] = cellOf(0, E.gaze[1] + Math.sqrt(r * r - dx * dx));
+    text.put(col, row, chr, alpha * .9);
+  });
+}
+
+// After sleeping for a while, words surface among the stray characters around the eye.
+const SLEEP_WORDS = ['shh', 'counting frames', '60 sheep per second', 'five more minutes',
+                     'dreaming in ascii', 'vsync', 'do not disturb', 'zz'];
+const sleepWords = [];
+function updateSleepWords(t) {
+  if (!sleep.asleep) { sleepWords.length = 0; return; }
+  const asleepFor = t - sleep.since;
+  if (asleepFor < 6 || sleepWords.length >= 6 || sleepWords.length > (asleepFor - 6) / 3) return;
+  for (let tries = 0; tries < 20; tries++) {   // find a spot in the halo, away from the Zs and other words
+    let a = rnd(0, TAU);
+    if (a > .35 && a < 1.4) continue;
+    const rr = rnd(1, 1.22), x = Math.cos(a) * rr / .85, y = Math.sin(a) * rr / 1.55;
+    if (sleepWords.some(w => Math.hypot(w.x - x, (w.y - y) * 3) < .5)) continue;
+    const used = sleepWords.map(w => w.str);
+    sleepWords.push({x, y, born: t, str: pick(SLEEP_WORDS.filter(s => !used.includes(s)))});
+    return;
+  }
+}
+function drawSleepWords(t) {
+  if (sleep.peek > .1) return;   // it's watching you, not dreaming
+  for (const w of sleepWords) text.putAt(w.x, w.y, w.str, .45 * Math.min(1, (t - w.born) / 2.5));
+}
+
+// Type "ulf" to draw the eye using only the letters of my name. Type it again to go back.
+const ULF_CHARS = ' ulfbenjamisoULFBENJAMISO';
+let ulfMode = false;
+CHEATS.ulf = () => { ulfMode = !ulfMode; setCharset(ulfMode ? ULF_CHARS : DEFAULT_CHARS); };
+
+// Ctrl+C with nothing selected copies the eye itself, as text.
+function asciiSnapshot() {
+  const px = new Uint8Array(cols * rows * 4);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.readPixels(0, 0, cols, rows, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  const lines = [];
+  for (let r = rows - 1; r >= 0; r--) {   // GL rows run bottom-up
+    let line = '';
+    for (let c = 0; c < cols; c++) {
+      const b = px[(r * cols + c) * 4 + 3] / 255;
+      line += atlas.ramp[Math.round(b ** .85 * (atlas.nRamp - 1))];
+    }
+    lines.push(line.trimEnd());
+  }
+  while (lines.length && !lines[0]) lines.shift();
+  while (lines.length && !lines[lines.length - 1]) lines.pop();
+  const indent = Math.min(...lines.filter(Boolean).map(l => l.length - l.trimStart().length));
+  return lines.map(l => l.slice(indent)).join('\n');
+}
+const COPY_SIGNATURE = '\n\n    you copied an eye. every good student checks the source.\n    ulfbenjaminsson.com\n';
+document.addEventListener('copy', e => {
+  if (String(getSelection())) return;   // a real selection: leave it alone
+  e.clipboardData.setData('text/plain', asciiSnapshot() + COPY_SIGNATURE);
+  e.preventDefault();
+  say('copied.', {life: 1.8});
+});
+
+function drawMessages(t, open) {
+  updateSleepWords(t);
+  drawSleepWords(t);
+  drawIrisText(t, open);
+}
+
+Object.assign(window.eye, {
+  ascii() { return asciiSnapshot(); },
+  iris(phrase = pick(IRIS_PHRASES)) { irisPhrase = String(phrase); irisPinnedUntil = now() + 6; },
+});
+
+/* =====================================================================
+   13. Render loop
    ===================================================================== */
 const BG = [7 / 255, 8 / 255, 11 / 255];
 const c3 = a => a.map(v => v / 255);
@@ -770,6 +865,7 @@ function frame() {
   }));
 
   text.begin();
+  drawMessages(t, open);
   drawNotes(t);
   text.end();
 
@@ -814,7 +910,7 @@ function frame() {
 }
 
 /* =====================================================================
-   13. Card and keys
+   14. Card and keys
    ===================================================================== */
 function toggleCard(force) {
   const hide = force ?? !card.classList.contains('hidden');
