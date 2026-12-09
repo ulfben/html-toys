@@ -85,57 +85,77 @@ if (sourceEye) console.log('%c' + sourceEye.data, 'font-family:monospace;color:#
 
 <script>
 (() => {
+/* =====================================================================
+   1. Setup
+   ===================================================================== */
 const canvas = document.getElementById('c');
 const card = document.getElementById('card');
 const showBtn = document.getElementById('show');
-const gl = canvas.getContext('webgl2', {antialias:false, alpha:false});
+const gl = canvas.getContext('webgl2', {antialias: false, alpha: false});
 if (!gl) { canvas.remove(); return; }
 
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const now = () => performance.now() / 1000;
+const TAU = Math.PI * 2;
+const rnd = (a, b) => a + Math.random() * (b - a);
+const clamp01 = v => Math.max(0, Math.min(1, v));
+const smoothstep = (a, b, v) => { const x = clamp01((v - a) / (b - a)); return x * x * (3 - 2 * x); };
+const approach = (cur, target, rate, dt) => cur + (target - cur) * (1 - Math.exp(-dt * rate));
 
-/* ---------- glyph atlas: density-sorted ramp + 4 edge glyphs ---------- */
+/* =====================================================================
+   2. Glyph atlas
+   One texture holding every character the renderer can draw, in a grid:
+   [ density ramp | 4 edge glyphs | printable ASCII for the text layer ]
+   ===================================================================== */
+const ATLAS_COLS = 16, GW = 48, GH = 84;
 const EDGES = ['-', '/', '|', '\\'];
-function buildAtlas() {
-  const GW = 48, GH = 84;
-  const font = `600 ${Math.round(GH * 0.74)}px ui-monospace,SFMono-Regular,Consolas,Menlo,monospace`;
-  const cands = " .'`,-:;~^\"=+*!ilcvoxzunXYOQ0#%&@$B8M";
+const DEFAULT_CHARS = " .'`,-:;~^\"=+*!ilcvoxzunXYOQ0#%&@$B8M";
+const PRINTABLE = Array.from({length: 95}, (_, i) => String.fromCharCode(32 + i));
+const GLYPH_FONT = `600 ${Math.round(GH * 0.74)}px ui-monospace,SFMono-Regular,Consolas,Menlo,monospace`;
+
+// Measure how much ink each candidate uses and pick ~18 evenly spaced in density.
+function pickRamp(candidates, n = 18) {
   const m = document.createElement('canvas'); m.width = GW; m.height = GH;
   const x = m.getContext('2d', {willReadFrequently: true});
-  const dens = [];
-  for (const ch of cands) {
-    x.clearRect(0, 0, GW, GH);
-    x.fillStyle = '#fff'; x.font = font; x.textAlign = 'center'; x.textBaseline = 'middle';
-    x.fillText(ch, GW / 2, GH / 2);
+  x.fillStyle = '#fff'; x.font = GLYPH_FONT; x.textAlign = 'center'; x.textBaseline = 'middle';
+  const dens = [...new Set(' ' + candidates)].map(ch => {
+    x.clearRect(0, 0, GW, GH); x.fillText(ch, GW / 2, GH / 2);
     const d = x.getImageData(0, 0, GW, GH).data; let s = 0;
     for (let i = 3; i < d.length; i += 4) s += d[i];
-    dens.push({ch, s});
-  }
-  const max = Math.max(...dens.map(e => e.s));
-  const N = 18, ramp = [];
-  for (let k = 0; k < N; k++) {
-    const target = k / (N - 1) * max; let best = null, bd = Infinity;
+    return {ch, s};
+  });
+  const max = Math.max(...dens.map(e => e.s)), ramp = [];
+  for (let k = 0; k < Math.min(n, dens.length); k++) {
+    const target = k / (n - 1) * max; let best = null, bd = Infinity;
     for (const e of dens) {
       if (ramp.includes(e)) continue;
       const dd = Math.abs(e.s - target); if (dd < bd) { bd = dd; best = e; }
     }
     ramp.push(best);
   }
-  ramp.sort((a, b) => a.s - b.s);
-  const glyphs = ramp.map(e => e.ch).concat(EDGES);
-  const a = document.createElement('canvas'); a.width = GW * glyphs.length; a.height = GH;
-  const ax = a.getContext('2d');
-  ax.fillStyle = '#fff'; ax.font = font; ax.textAlign = 'center'; ax.textBaseline = 'middle';
-  glyphs.forEach((ch, i) => ax.fillText(ch, i * GW + GW / 2, GH / 2));
-  return {canvas: a, nRamp: ramp.length, nGlyphs: glyphs.length};
+  return ramp.sort((a, b) => a.s - b.s).map(e => e.ch);
 }
-const atlas = buildAtlas();
 
-/* ---------- GL helpers ---------- */
+function buildAtlas(candidates) {
+  const ramp = pickRamp(candidates);
+  const glyphs = [...ramp, ...EDGES, ...PRINTABLE];
+  const rows = Math.ceil(glyphs.length / ATLAS_COLS);
+  const c = document.createElement('canvas');
+  c.width = ATLAS_COLS * GW; c.height = rows * GH;
+  const x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.font = GLYPH_FONT; x.textAlign = 'center'; x.textBaseline = 'middle';
+  glyphs.forEach((ch, i) => x.fillText(ch, (i % ATLAS_COLS + .5) * GW, (Math.floor(i / ATLAS_COLS) + .5) * GH));
+  return {canvas: c, ramp, rows, nRamp: ramp.length, edgeBase: ramp.length, textBase: ramp.length + EDGES.length};
+}
+
+/* =====================================================================
+   3. Shaders
+   ===================================================================== */
 const VS = `#version 300 es
 const vec2 P[3] = vec2[3](vec2(-1,-1), vec2(3,-1), vec2(-1,3));
 void main(){ gl_Position = vec4(P[gl_VertexID], 0., 1.); }`;
 
-// Pass 1: evaluate the eye once per character cell -> small RGBA texture (rgb colour, a brightness)
+// Pass 1: evaluate the scene once per character cell -> small RGBA texture (rgb colour, a brightness)
 const FS_SCENE = `#version 300 es
 precision highp float;
 uniform vec2 uCell, uCenter, uGaze;
@@ -144,12 +164,11 @@ uniform vec3 uTint, uIris;
 uniform vec4 uZ[4];   // sleepy Zs: xy position (eye units), z size, w alpha
 out vec4 o;
 
-float seg(vec2 p, vec2 a, vec2 b){ vec2 pa = p - a, ba = b - a;
-  return length(pa - ba*clamp(dot(pa, ba)/dot(ba, ba), 0., 1.)); }
-
 float hash(vec2 p){ p = fract(p*vec2(123.34, 456.21)); p += dot(p, p+45.32); return fract(p.x*p.y); }
 float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f);
   return mix(mix(hash(i), hash(i+vec2(1,0)), f.x), mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), f.x), f.y); }
+float seg(vec2 p, vec2 a, vec2 b){ vec2 pa = p - a, ba = b - a;
+  return length(pa - ba*clamp(dot(pa, ba)/dot(ba, ba), 0., 1.)); }
 
 vec4 scene(vec2 p, vec2 cell){
   float ax = abs(p.x), y = p.y;
@@ -224,21 +243,23 @@ void main(){
   o = vec4(s.rgb, clamp(b, 0., 1.));
 }`;
 
-// Pass 2: per screen pixel, find its cell, pick a glyph, draw that glyph's pixel
+// Pass 2: per screen pixel, find its cell, pick a glyph, draw that glyph's pixel.
+// A letter written into the text layer wins over the brightness glyph.
 const FS_ASCII = `#version 300 es
 precision highp float;
-uniform sampler2D uScene, uAtlas;
+uniform sampler2D uScene, uAtlas, uText;
 uniform vec2 uCell;
 uniform ivec2 uGrid;
-uniform float uNR, uNG;
-uniform vec3 uBg;
+uniform float uNR, uEdgeBase, uTextBase, uAtlasRows;
+uniform vec3 uBg, uTextCol;
 out vec4 o;
+const float AC = ${ATLAS_COLS}.;
 float B(ivec2 c){ return texelFetch(uScene, clamp(c, ivec2(0), uGrid - 1), 0).a; }
 void main(){
   vec2 f = gl_FragCoord.xy / uCell;
-  ivec2 c = ivec2(floor(f));
+  ivec2 c = clamp(ivec2(floor(f)), ivec2(0), uGrid - 1);
   vec2 lc = fract(f);
-  vec4 s = texelFetch(uScene, clamp(c, ivec2(0), uGrid - 1), 0);
+  vec4 s = texelFetch(uScene, c, 0);
   float b = s.a;
   vec2 g = vec2(B(c + ivec2(1,0)) - B(c - ivec2(1,0)), B(c + ivec2(0,1)) - B(c - ivec2(0,1)));
   float idx = floor(pow(b, .85) * (uNR - 1.) + .5);
@@ -246,15 +267,23 @@ void main(){
   if (length(g) > .5 && b > .1 && b < .85) {
     vec2 gp = g / uCell;                                  // gradient in pixel space
     float a = mod(atan(gp.y, gp.x) + 1.5707963, 3.14159265);
-    idx = uNR + mod(floor(a / .78539816 + .5), 4.);       // - / | \\ along the edge
+    idx = uEdgeBase + mod(floor(a / .78539816 + .5), 4.); // - / | \\ along the edge
     lum = max(b, .55);
   }
-  vec2 uv = vec2((idx + lc.x) / uNG, lc.y);
-  float ink = textureGrad(uAtlas, uv, vec2(1. / (uCell.x * uNG), 0.), vec2(0., 1. / uCell.y)).r;
   vec3 col = s.rgb * (.3 + .8 * lum);
+  vec2 tx = texelFetch(uText, c, 0).rg;                   // r: character code, g: alpha
+  if (tx.g > 0.) {
+    idx = uTextBase + floor(tx.r * 255. + .5) - 32.;
+    col = uTextCol * (.25 + .75 * tx.g);
+  }
+  vec2 uv = vec2((mod(idx, AC) + lc.x) / AC, 1. - (floor(idx / AC) + 1. - lc.y) / uAtlasRows);
+  float ink = textureGrad(uAtlas, uv, vec2(1. / (uCell.x * AC), 0.), vec2(0., 1. / (uCell.y * uAtlasRows))).r;
   o = vec4(uBg + col * ink, 1.);
 }`;
 
+/* =====================================================================
+   4. GL plumbing: programs, textures, sizing
+   ===================================================================== */
 function compile(type, src) {
   const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
   if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
@@ -272,22 +301,33 @@ function program(fs) {
 }
 const P1 = program(FS_SCENE), P2 = program(FS_ASCII);
 gl.bindVertexArray(gl.createVertexArray());
+gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
 
-const atlasTex = gl.createTexture();
-gl.bindTexture(gl.TEXTURE_2D, atlasTex);
-gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas.canvas);
-gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-gl.generateMipmap(gl.TEXTURE_2D);
-gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-
-const sceneTex = gl.createTexture();
+function makeTexture(filter) {
+  const t = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter === gl.NEAREST ? gl.NEAREST : gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return t;
+}
+const atlasTex = makeTexture(gl.LINEAR_MIPMAP_LINEAR);
+const sceneTex = makeTexture(gl.NEAREST);
+const textTex = makeTexture(gl.NEAREST);
 const fbo = gl.createFramebuffer();
 
-/* ---------- sizing ---------- */
+let atlas;
+function setCharset(chars) {   // swap the character set the eye is drawn with
+  atlas = buildAtlas(chars);
+  gl.bindTexture(gl.TEXTURE_2D, atlasTex);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas.canvas);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.generateMipmap(gl.TEXTURE_2D);
+}
+setCharset(DEFAULT_CHARS);
+
 const CELLS = [[6, 11], [7, 12], [8, 14], [9, 16], [11, 19], [13, 23]];
 let cellIdx = 3, W, H, dpr, cw, ch, cols, rows, scale, cx, cy;
 function resize() {
@@ -300,16 +340,67 @@ function resize() {
   cx = W / 2; cy = H * 0.56;
   gl.bindTexture(gl.TEXTURE_2D, sceneTex);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, cols, rows, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, sceneTex, 0);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  text.resize(cols, rows);
 }
-addEventListener('resize', resize);
-resize();
 
-/* ---------- palettes ---------- */
+/* =====================================================================
+   5. Text layer
+   A grid the size of the character grid. Anything written here is drawn
+   as real letters on top of the eye. It is immediate mode: cleared every
+   frame, so each feature simply writes what it wants shown right now.
+   Rows count from the bottom, like GL.
+   ===================================================================== */
+const text = {
+  cols: 0, rows: 0, data: new Uint8Array(0), used: false, wasUsed: true,
+  resize(c, r) {
+    this.cols = c; this.rows = r; this.data = new Uint8Array(c * r * 2);
+    gl.bindTexture(gl.TEXTURE_2D, textTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, c, r, 0, gl.RG, gl.UNSIGNED_BYTE, this.data);
+  },
+  begin() { if (this.used) this.data.fill(0); this.wasUsed = this.used; this.used = false; },
+  put(col, row, str, alpha = 1) {
+    if (row < 0 || row >= this.rows || alpha <= 0) return;
+    const a = Math.round(clamp01(alpha) * 255);
+    for (let i = 0; i < str.length; i++) {
+      const x = col + i, code = str.charCodeAt(i);
+      if (x < 0 || x >= this.cols || code < 33 || code > 126) continue;   // spaces stay see-through
+      const k = (row * this.cols + x) * 2;
+      this.data[k] = code; this.data[k + 1] = a;
+      this.used = true;
+    }
+  },
+  putAt(x, y, str, alpha) {   // centred on a point in eye units
+    const [c, r] = cellOf(x, y);
+    this.put(c - (str.length >> 1), r, str, alpha);
+  },
+  end() {
+    if (!this.used && !this.wasUsed) return;   // nothing written now or last frame: skip the upload
+    gl.bindTexture(gl.TEXTURE_2D, textTex);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, this.cols, this.rows, gl.RG, gl.UNSIGNED_BYTE, this.data);
+  },
+};
+
+// Short-lived captions, e.g. eye.say('hello') from the console.
+const notes = [];
+function say(str, {x = 0, y = -.72, life = 3} = {}) { notes.push({str: String(str), x, y, born: now(), life}); }
+function drawNotes(t) {
+  for (let i = notes.length - 1; i >= 0; i--) {
+    const n = notes[i], age = t - n.born;
+    if (age > n.life) { notes.splice(i, 1); continue; }
+    text.putAt(n.x, n.y, n.str, Math.min(1, age / .3, (n.life - age) / .8));
+  }
+}
+
+/* =====================================================================
+   6. Coordinates and palettes
+   "Eye units": origin at the eye's centre, y up, eye half-width = 1.
+   ===================================================================== */
+function toEye(px, py) { return [(px * dpr - cx) / scale, (H - py * dpr - cy) / scale]; }   // CSS px -> eye units
+function cellOf(x, y) { return [Math.floor((cx + x * scale) / cw), Math.floor((cy + y * scale) / ch)]; }
+
 const PAL = [
   {tint: [240, 242, 248], iris: [150, 172, 205]},
   {tint: [255, 120, 120], iris: [255, 80, 80]},
@@ -317,108 +408,129 @@ const PAL = [
   {tint: [120, 255, 150], iris: [80, 225, 125]},
   {tint: [255, 190, 90],  iris: [255, 150, 50]},
 ];
+const SICK = [150, 235, 120];
 let pal = 0;
 function setPal(i) {
-  pal = i % PAL.length;
+  pal = ((i % PAL.length) + PAL.length) % PAL.length;
   document.documentElement.style.setProperty('--acc', `rgb(${PAL[pal].tint.join(',')})`);
 }
-setPal(0);
 
-/* ---------- eye behaviour ---------- */
-const rnd = (a, b) => a + Math.random() * (b - a);
+/* =====================================================================
+   7. Events and gestures
+   Input handlers only describe what happened ("circled", "poke", ...).
+   Behaviour subscribes to those events. Each gesture detector is a small
+   self-contained object with sample() for pointer moves and tick() per frame.
+   ===================================================================== */
+const bus = {
+  handlers: {},
+  on(name, fn) { (this.handlers[name] ||= []).push(fn); },
+  emit(name, data) { for (const fn of this.handlers[name] || []) fn(data); },
+};
+
+const pointer = {x: 0, y: 0, t: 0, eye: null, lastMove: -99, speed: 0};   // css px, seconds, eye units
+
+// Three quick turns around the eye in the same direction.
+const circling = {
+  acc: 0, lastAng: null,
+  sample(p) {
+    const [x, y] = p.eye, r = Math.hypot(x, y);
+    if (r < .2 || r > 3) { this.lastAng = null; return; }
+    const a = Math.atan2(y, x);
+    if (this.lastAng !== null) { const d = a - this.lastAng; this.acc += d - TAU * Math.round(d / TAU); }
+    this.lastAng = a;
+    if (Math.abs(this.acc) > 3 * TAU) { bus.emit('circled', Math.sign(this.acc)); this.acc = 0; }
+  },
+  tick(dt) { this.acc *= Math.exp(-dt * .25); },
+};
+
+const GESTURES = [circling];
+
+addEventListener('pointermove', e => {
+  const t = now(), dx = e.clientX - pointer.x, dy = e.clientY - pointer.y;
+  pointer.speed = Math.hypot(dx, dy) / Math.max(t - pointer.t, 1e-3);
+  pointer.x = e.clientX; pointer.y = e.clientY; pointer.t = t;
+  pointer.eye = toEye(e.clientX, e.clientY); pointer.lastMove = t;
+  for (const g of GESTURES) g.sample?.(pointer, t);
+  bus.emit('move', pointer);
+  if (Math.hypot(dx, dy) > 3) bus.emit('input', t);   // ignore pointer jitter
+});
+document.addEventListener('pointerleave', () => { pointer.lastMove = -99; });
+canvas.addEventListener('pointerdown', e => {
+  const t = now();
+  pointer.eye = toEye(e.clientX, e.clientY); pointer.lastMove = t;
+  bus.emit('input', t);
+  const [x, y] = pointer.eye;
+  if (x * x + (y / .5) ** 2 < 1) bus.emit('poke', {x, y, t});
+});
+
+/* =====================================================================
+   8. Mood
+   A handful of feelings between 0 and 1 that fade back to calm on their own.
+   Gestures push them up; face() turns them into an expression.
+   ===================================================================== */
+const mood = {suspicion: 0, annoyance: 0, fear: 0, dizzy: 0};
+const MOOD_FADE = {suspicion: .4, annoyance: .08, fear: 1.5, dizzy: .25};   // per second
+function feel(name, amount) { mood[name] = clamp01(mood[name] + amount); }
+function fadeMoods(dt) { for (const k in mood) mood[k] *= Math.exp(-dt * MOOD_FADE[k]); }
+const dizziness = () => smoothstep(.15, .45, mood.dizzy);
+
+/* =====================================================================
+   9. The eye's body: gaze, blinking, pupil, sleep
+   ===================================================================== */
+const SLEEP_AFTER = 25;   // seconds without any input before it starts nodding off
 const E = {
   gaze: [0, 0], fix: [0, 0], target: [0, 0],
   lastFix: 0, nextMicro: 0, nextWander: 0,
   blinkStart: -9, nextBlink: rnd(1.5, 4),
   squint: 1, pupil: .13,
-  mouse: null, lastMove: -99, poke: -9, pokeDir: [0, 0],
-  // sleep
-  lastInput: 0, drowsy: 0, asleep: false, startle: -99, nextZ: 0,
-  // circling -> dizzy
-  circ: 0, lastAng: null, dizzyStart: -99, dizzy: 0, wasDizzy: false, spinDir: 1, spin: 0, shakeOff: -99,
+  poke: -9, pokeDir: [0, 0],
+  spin: 0, spinDir: 1, wasDizzy: false, shakeOff: -99,
 };
-const SLEEP_AFTER = 25;   // seconds without any input before it starts nodding off
-const DIZZY_FOR = 3.5;    // seconds of spinning
-const TAU = Math.PI * 2;
-const zs = [];            // floating Zs while asleep
-const now = () => performance.now() / 1000;
+const sleep = {level: 0, asleep: false, lastInput: 0, nextZ: 0, zs: []};
 
-function wake(t) {
-  if (E.asleep || E.drowsy > .4) { E.startle = t; zs.length = 0; }
-  E.asleep = false; E.drowsy = 0; E.lastInput = t;
-}
-
-function toEye(px, py) { // CSS px -> eye units (y up)
-  return [(px * dpr - cx) / scale, (H - py * dpr - cy) / scale];
-}
+function blink(t) { if (t - E.blinkStart > .25) E.blinkStart = t; }
 function gazeFor(v) {   // map a point in eye units to a clamped gaze offset
   const k = Math.hypot(v[0], v[1]) || 1e-6, m = k / (k + .6);
   return [v[0] / k * m * .5, v[1] / k * m * .26];
 }
-function blink(t) { if (t - E.blinkStart > .25) E.blinkStart = t; }
+const tracking = t => pointer.eye && t - pointer.lastMove < 4;
 
-let lastPX = 0, lastPY = 0, lastPT = 0;
-addEventListener('pointermove', e => {
-  const t = now();
-  const sp = Math.hypot(e.clientX - lastPX, e.clientY - lastPY) / Math.max(t - lastPT, 1e-3);
-  if (sp > 4000 && Math.random() < .15) blink(t);
-  const moved = Math.hypot(e.clientX - lastPX, e.clientY - lastPY) > 3;   // ignore pointer jitter
-  lastPX = e.clientX; lastPY = e.clientY; lastPT = t;
-  E.mouse = toEye(e.clientX, e.clientY); E.lastMove = t;
-  if (moved) wake(t);
-  // sum up how far the cursor has travelled around the eye (signed, in radians)
-  const [x, y] = E.mouse, r = Math.hypot(x, y);
-  if (r > .2 && r < 3) {
-    const a = Math.atan2(y, x);
-    if (E.lastAng !== null) { const d = a - E.lastAng; E.circ += d - TAU * Math.round(d / TAU); }
-    E.lastAng = a;
-  } else E.lastAng = null;
-});
-document.addEventListener('pointerleave', () => { E.lastMove = -99; });
-canvas.addEventListener('pointerdown', e => {
-  E.mouse = toEye(e.clientX, e.clientY); E.lastMove = now();
-  wake(now());
-  const [x, y] = E.mouse;
-  if (x * x + (y / .5) ** 2 < 1) {           // poked the eye: flinch and look away
-    E.poke = now();
-    const k = Math.hypot(x, y) || 1;
-    E.pokeDir = [-x / k * .45, -y / k * .2 + rnd(-.05, .05)];
+function wake(t) {
+  if (sleep.asleep || sleep.level > .4) { feel('fear', 1); sleep.zs.length = 0; }
+  sleep.asleep = false; sleep.level = 0; sleep.lastInput = t;
+}
+function fallAsleep(t) { sleep.level = 1; sleep.asleep = true; sleep.nextZ = t + .4; }
+
+function updateSleep(t, dt) {
+  if (!sleep.asleep && t - sleep.lastInput > SLEEP_AFTER) {
+    sleep.level = Math.min(1, sleep.level + dt / 9);
+    if (!reduced && sleep.level > .35 && sleep.level < .95 && Math.random() < dt * .15) sleep.level -= .45;   // nods off, catches itself
+    if (sleep.level >= 1) fallAsleep(t);
   }
-});
+  if (sleep.asleep && t > sleep.nextZ) { sleep.zs.push(t); sleep.nextZ = t + 1.5; }
+  while (sleep.zs.length && t - sleep.zs[0] > 3.6) sleep.zs.shift();
+}
 
-function update(t, dt) {
-  // circling: three turns in quick succession make it spin out
-  E.circ *= Math.exp(-dt * .25);
-  if (!reduced && Math.abs(E.circ) > 3 * TAU && t - E.dizzyStart > DIZZY_FOR + 1.5) {
-    E.dizzyStart = t; E.spinDir = Math.sign(E.circ); E.circ = 0;
-  }
-  const de = t - E.dizzyStart;
-  E.dizzy = de < DIZZY_FOR ? Math.max(0, Math.min(1, de / .3, (DIZZY_FOR - de) / .5)) : 0;
-  if (E.wasDizzy && E.dizzy === 0) { blink(t); E.shakeOff = t; }   // blink hard, shake it off
-  E.wasDizzy = E.dizzy > 0;
-  E.spin += dt * E.spinDir * 10 * E.dizzy;
+function updateDizzy(t, dt) {
+  const dz = dizziness();
+  if (E.wasDizzy && dz === 0) { blink(t); E.shakeOff = t; }   // blink hard, shake it off
+  E.wasDizzy = dz > 0;
+  E.spin += dt * E.spinDir * 10 * dz;
+}
 
-  // sleep: nod off after a while, catch itself once or twice, then doze
-  if (!E.asleep && t - E.lastInput > SLEEP_AFTER) {
-    E.drowsy = Math.min(1, E.drowsy + dt / 9);
-    if (!reduced && E.drowsy > .35 && E.drowsy < .95 && Math.random() < dt * .15) E.drowsy -= .45;
-    if (E.drowsy >= 1) { E.asleep = true; E.nextZ = t + .6; }
-  }
-
-  // where it wants to look
-  if (t - E.poke < .7) {
-    E.target = E.pokeDir;
-  } else if (E.drowsy > 0) {
-    E.target = [0, -.1 * E.drowsy];
-  } else if (E.mouse && t - E.lastMove < 4) {
-    E.target = gazeFor(E.mouse);
-  } else if (!reduced && t > E.nextWander) {
-    const a = rnd(0, Math.PI * 2), r = Math.random() ** 1.5;
+function chooseTarget(t) {
+  if (t - E.poke < .7) E.target = E.pokeDir;
+  else if (sleep.level > 0) E.target = [0, -.1 * sleep.level];
+  else if (tracking(t)) E.target = gazeFor(pointer.eye);
+  else if (reduced) E.target = [0, 0];
+  else if (t > E.nextWander) {
+    const a = rnd(0, TAU), r = Math.random() ** 1.5;
     E.target = [Math.cos(a) * r * .45, Math.sin(a) * r * .22];
     E.nextWander = t + rnd(.6, 2.4);
-  } else if (reduced && !(E.mouse && t - E.lastMove < 4)) {
-    E.target = [0, 0];
   }
+}
+
+function moveEyes(t, dt) {
   // saccades: the fixation point jumps, the eye snaps to it
   const dx = E.target[0] - E.fix[0], dy = E.target[1] - E.fix[1], jump = Math.hypot(dx, dy);
   if (jump > .03 && t - E.lastFix > .05) {
@@ -429,69 +541,124 @@ function update(t, dt) {
     E.fix = [E.fix[0] + rnd(-.01, .01), E.fix[1] + rnd(-.006, .006)];
     E.nextMicro = t + rnd(.3, 1.2);
   }
-  const k = 1 - Math.exp(-dt * 38);
-  E.gaze[0] += (E.fix[0] - E.gaze[0]) * k;
-  E.gaze[1] += (E.fix[1] - E.gaze[1]) * k;
-  if (E.dizzy > 0) {   // eyes rolling around in circles
+  E.gaze[0] = approach(E.gaze[0], E.fix[0], 38, dt);
+  E.gaze[1] = approach(E.gaze[1], E.fix[1], 38, dt);
+  const dz = dizziness();
+  if (dz > 0) {   // eyes rolling around in circles
     const w = t * 7 * E.spinDir;
-    E.gaze[0] += (Math.cos(w) * .24 - E.gaze[0]) * E.dizzy;
-    E.gaze[1] += (Math.sin(w) * .12 - E.gaze[1]) * E.dizzy;
+    E.gaze[0] += (Math.cos(w) * .24 - E.gaze[0]) * dz;
+    E.gaze[1] += (Math.sin(w) * .12 - E.gaze[1]) * dz;
     E.fix = [...E.gaze];
   }
   const so = t - E.shakeOff;
   if (so < .5) E.gaze[0] += Math.sin(so * 45) * .1 * (1 - so / .5);
+}
 
-  // floating Zs
-  if (E.asleep && t > E.nextZ) { zs.push(t); E.nextZ = t + 1.5; }
-  while (zs.length && t - zs[0] > 3.6) zs.shift();
-
-  // blinking
+function updateBlinkAndPupil(t, dt) {
   if (!reduced && t > E.nextBlink) {
     blink(t);
     E.nextBlink = t + (Math.random() < .15 ? .32 : rnd(2, 6.5));
   }
+  const flinching = t - E.poke < .4;
+  E.squint = approach(E.squint, flinching ? .18 : 1, flinching ? 30 : 6, dt);
+
+  let pt = .12;   // dilates when the cursor is close, shrinks when poked or scared
+  if (tracking(t)) pt = .09 + .1 * clamp01((1.6 - Math.hypot(...pointer.eye)) / 1.4);
+  if (t - E.poke < 1) pt = .07;
+  pt += (.06 - pt) * mood.fear;
+  E.pupil = approach(E.pupil, pt, 4, dt);
+}
+
+/* =====================================================================
+   10. Behaviour: how events change the eye
+   ===================================================================== */
+bus.on('input', wake);
+bus.on('circled', dir => {
+  if (reduced || mood.dizzy > .3) return;
+  mood.dizzy = 1; E.spinDir = dir;
+});
+bus.on('poke', ({x, y, t}) => {   // flinch and look away
+  E.poke = t;
+  const k = Math.hypot(x, y) || 1;
+  E.pokeDir = [-x / k * .45, -y / k * .2 + rnd(-.05, .05)];
+});
+
+function update(t, dt) {
+  for (const g of GESTURES) g.tick?.(dt, t);
+  fadeMoods(dt);
+  updateSleep(t, dt);
+  updateDizzy(t, dt);
+  chooseTarget(t);
+  moveEyes(t, dt);
+  updateBlinkAndPupil(t, dt);
+}
+
+// The expression: how far the lids are open, from everything the eye is feeling.
+function face(t) {
   const e = t - E.blinkStart;
   let lid = e < .07 ? 1 - e / .07 : e < .1 ? 0 : e < .21 ? (e - .1) / .11 : 1;
   lid = lid * lid * (3 - 2 * lid);
-  const sq = t - E.poke < .4 ? .18 : 1;
-  E.squint += (sq - E.squint) * (1 - Math.exp(-dt * (sq < 1 ? 30 : 6)));
-
-  // pupil: dilates when the cursor is close, shrinks when poked
-  let pt = .12;
-  if (E.mouse && t - E.lastMove < 4) {
-    const d = Math.hypot(E.mouse[0], E.mouse[1]);
-    pt = .09 + .1 * Math.max(0, Math.min(1, (1.6 - d) / 1.4));
-  }
-  if (t - E.poke < 1) pt = .07;
-  const st = t - E.startle;              // woken up: eyes wide, pupil pinned
-  if (st < 1.2) pt = .06;
-  E.pupil += (pt - E.pupil) * (1 - Math.exp(-dt * 4));
-  const wide = st < 1.2 ? 1 + .2 * (1 - st / 1.2) : 1;
-  const sleepy = E.asleep ? 0 : 1 - E.drowsy;
-  return lid * E.squint * sleepy * (1 - .35 * E.dizzy) * wide;
+  const sleepy = sleep.asleep ? 0 : 1 - sleep.level;
+  return lid * E.squint * sleepy
+    * (1 - .35 * dizziness())
+    * (1 - .45 * mood.suspicion)
+    * (1 - .25 * mood.annoyance)
+    * (1 + .2 * mood.fear);
 }
 
+/* =====================================================================
+   11. Cheat codes and the console API
+   Typed sequences map to actions. Features add their own entries.
+   ===================================================================== */
+const CHEATS = {};   // typed sequence -> function
+const KEY_NAMES = {ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→'};
+let typed = '';
+function feedKey(key) {
+  const k = KEY_NAMES[key] || (key.length === 1 ? key.toLowerCase() : '');
+  if (!k) return;
+  typed = (typed + k).slice(-24);
+  for (const code in CHEATS) if (typed.endsWith(code)) { typed = ''; CHEATS[code](); return; }
+}
+
+// For the curious, and for testing: try eye.help() in the console.
+window.eye = {
+  help() { console.log('eye.sleep()  eye.wake()  eye.poke()  eye.spin(dir)  eye.say(text)  eye.mood'); },
+  sleep() { fallAsleep(now()); },
+  wake() { wake(now()); },
+  poke() { bus.emit('poke', {x: rnd(-.3, .3), y: rnd(-.1, .1), t: now()}); },
+  spin(dir = 1) { bus.emit('circled', Math.sign(dir) || 1); },
+  say(str, life) { say(str, {life}); },
+  get mood() { return {...mood, sleep: sleep.asleep ? 'asleep' : sleep.level > 0 ? 'drowsy' : 'awake'}; },
+};
+
+/* =====================================================================
+   12. Render loop
+   ===================================================================== */
+const BG = [7 / 255, 8 / 255, 11 / 255];
+const c3 = a => a.map(v => v / 255);
 const zData = new Float32Array(16);
 function packZs(t) {
   zData.fill(0);
-  zs.slice(-4).forEach((born, i) => {
+  sleep.zs.slice(-4).forEach((born, i) => {
     const age = t - born;
     zData[i * 4]     = .55 + age * .09 + Math.sin(age * 2.2) * .04;
     zData[i * 4 + 1] = .45 + age * .13;
     zData[i * 4 + 2] = .13 + age * .035;
-    zData[i * 4 + 3] = Math.max(0, Math.min(1, age / .4, (3.6 - age) / .8));
+    zData[i * 4 + 3] = clamp01(Math.min(age / .4, (3.6 - age) / .8));
   });
   return zData;
 }
 
-/* ---------- render loop ---------- */
-const BG = [7 / 255, 8 / 255, 11 / 255];
-const c3 = a => a.map(v => v / 255);
-const SICK = [150, 235, 120];
 let prev = now();
 function frame() {
   const t = now(), dt = Math.min(t - prev, .05); prev = t;
-  const open = update(t, dt);
+  update(t, dt);
+  const open = face(t);
+  const sick = (a) => c3(a.map((v, i) => v + (SICK[i] - v) * .6 * dizziness()));   // a little seasick
+
+  text.begin();
+  drawNotes(t);
+  text.end();
 
   gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
   gl.viewport(0, 0, cols, rows);
@@ -504,12 +671,11 @@ function frame() {
   gl.uniform1f(P1.u.uPupil, E.pupil);
   gl.uniform1f(P1.u.uTime, t);
   gl.uniform1f(P1.u.uFlicker, reduced ? 0 : 1);
-  gl.uniform1f(P1.u.uDizzy, E.dizzy);
+  gl.uniform1f(P1.u.uDizzy, dizziness());
   gl.uniform1f(P1.u.uSpin, E.spin);
   gl.uniform4fv(P1.u['uZ[0]'], packZs(t));
-  const q = E.dizzy * .6;                // a little seasick
-  gl.uniform3fv(P1.u.uTint, c3(PAL[pal].tint.map((v, i) => v + (SICK[i] - v) * q)));
-  gl.uniform3fv(P1.u.uIris, c3(PAL[pal].iris.map((v, i) => v + (SICK[i] - v) * q)));
+  gl.uniform3fv(P1.u.uTint, sick(PAL[pal].tint));
+  gl.uniform3fv(P1.u.uIris, sick(PAL[pal].iris));
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -517,20 +683,26 @@ function frame() {
   gl.useProgram(P2.p);
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, sceneTex);
   gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, atlasTex);
+  gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, textTex);
   gl.uniform1i(P2.u.uScene, 0);
   gl.uniform1i(P2.u.uAtlas, 1);
+  gl.uniform1i(P2.u.uText, 2);
   gl.uniform2f(P2.u.uCell, cw, ch);
   gl.uniform2i(P2.u.uGrid, cols, rows);
   gl.uniform1f(P2.u.uNR, atlas.nRamp);
-  gl.uniform1f(P2.u.uNG, atlas.nGlyphs);
+  gl.uniform1f(P2.u.uEdgeBase, atlas.edgeBase);
+  gl.uniform1f(P2.u.uTextBase, atlas.textBase);
+  gl.uniform1f(P2.u.uAtlasRows, atlas.rows);
   gl.uniform3fv(P2.u.uBg, BG);
+  gl.uniform3fv(P2.u.uTextCol, c3(PAL[pal].tint));
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 
   requestAnimationFrame(frame);
 }
-requestAnimationFrame(frame);
 
-/* ---------- card + keys ---------- */
+/* =====================================================================
+   13. Card and keys
+   ===================================================================== */
 function toggleCard(force) {
   const hide = force ?? !card.classList.contains('hidden');
   card.classList.toggle('hidden', hide);
@@ -540,7 +712,8 @@ document.getElementById('hide').onclick = () => toggleCard(true);
 showBtn.onclick = () => toggleCard(false);
 document.getElementById('pal').onclick = () => setPal(pal + 1);
 addEventListener('keydown', e => {
-  wake(now());
+  bus.emit('input', now());
+  feedKey(e.key);
   if (e.target.closest && e.target.closest('a')) return;
   if (e.key === ' ') { e.preventDefault(); toggleCard(); }
   else if (e.key === 'Escape') toggleCard(false);
@@ -548,6 +721,14 @@ addEventListener('keydown', e => {
   else if (e.key === '[') { cellIdx = Math.max(0, cellIdx - 1); resize(); }
   else if (e.key === ']') { cellIdx = Math.min(CELLS.length - 1, cellIdx + 1); resize(); }
 });
+
+/* =====================================================================
+   Go
+   ===================================================================== */
+addEventListener('resize', resize);
+resize();
+setPal(0);
+requestAnimationFrame(frame);
 })();
 </script>
 </body>

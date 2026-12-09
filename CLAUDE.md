@@ -22,7 +22,14 @@ Ulf's homepage (ulfbenjaminsson.com) plus a collection of small single-file web 
 ## Homepage specifics
 
 - Rendering is two passes: pass 1 evaluates the scene once per character cell into a small texture (rgb colour, a brightness), pass 2 picks a glyph per cell from a density-sorted font atlas, using edge glyphs `- / | \` along strong gradients. New shapes are drawn as brightness in pass 1, so they become ASCII automatically.
-- The eye's behaviour (saccades, blinks, poke, spin-out when circled, sleep) lives in `update()`; tuning constants are near the top of the behaviour section.
+- The main script is split into numbered sections (setup, atlas, shaders, GL, text layer, coordinates, events and gestures, mood, body, behaviour, cheats and console API, render loop, card). Keep new code in the section it belongs to.
+- How features plug in, so the code stays flat instead of growing `if` chains:
+  - **Gestures** are small objects in `GESTURES` with `sample(pointer)` / `tick(dt)`; they only `bus.emit()` named events (`circled`, `poke`, `input`, ...).
+  - **Behaviour** subscribes with `bus.on()` and changes `mood` (feelings 0..1 that fade on their own, see `MOOD_FADE`) or the eye's body state `E`.
+  - **`face()`** turns moods into the lid opening; the pupil and gaze read moods too.
+  - **Text layer**: `text.put()` / `text.putAt()` draw real letters in the grid; it is cleared every frame (immediate mode), so features write each frame what they want shown. `say()` makes a fading caption.
+  - **Cheat codes**: add an entry to `CHEATS` (`'typed sequence': () => ...`; arrows are `↑ ↓ ← →`).
+  - **Console API**: `window.eye` (`eye.help()`), for curious visitors and for testing without waiting.
 - The source comment at the top of `index.html` (the ASCII eye and "things to try" hints) is also printed to the console. Keep the hints in sync when adding easter eggs.
 - The contact address is assembled in JS so it never appears in the HTML. Don't write it out anywhere in the source.
 - The card is real HTML (not drawn on the canvas) for accessibility and SEO.
