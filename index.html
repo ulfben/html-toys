@@ -23,6 +23,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Ulf Benjaminsson</title>
 <meta name="description" content="Ulf Benjaminsson: open source developer and teacher.">
+<link id="favicon" rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%2307080b'/><path d='M3 16Q16 4 29 16Q16 28 3 16Z' fill='none' stroke='%23f0f2f8' stroke-width='2.5'/><circle cx='16' cy='16' r='5' fill='%23f0f2f8'/></svg>">
 <style>
 :root{--bg:#07080b;--fg:#e8eaf0;--dim:#7d8494;--acc:#f0f2f8}
 *{box-sizing:border-box}
@@ -81,6 +82,8 @@ document.getElementById('mail').href = 'mailto:' + ['hello', 'ulfbenjaminsson.co
 // The eye in the comment at the top of this file, repeated for those who open the console instead.
 const sourceEye = [...document.childNodes].find(n => n.nodeType === Node.COMMENT_NODE);
 if (sourceEye) console.log('%c' + sourceEye.data, 'font-family:monospace;color:#a0c4ff;line-height:1.15');
+console.log('%cIt can see you in here, too.', 'font-family:monospace;color:#f0f2f8');
+console.log('%cpsst: eye.help()', 'font-family:monospace;color:#7d8494');
 </script>
 
 <script>
@@ -408,7 +411,7 @@ const PAL = [
   {tint: [120, 255, 150], iris: [80, 225, 125]},
   {tint: [255, 190, 90],  iris: [255, 150, 50]},
 ];
-const SICK = [150, 235, 120];
+const SICK = [150, 235, 120], ANGRY = [255, 110, 90];
 let pal = 0;
 function setPal(i) {
   pal = ((i % PAL.length) + PAL.length) % PAL.length;
@@ -427,7 +430,7 @@ const bus = {
   emit(name, data) { for (const fn of this.handlers[name] || []) fn(data); },
 };
 
-const pointer = {x: 0, y: 0, t: 0, eye: null, lastMove: -99, speed: 0};   // css px, seconds, eye units
+const pointer = {x: 0, y: 0, t: 0, eye: null, lastMove: -99, speed: 0, travel: 0};   // css px, seconds, eye units
 
 // Three quick turns around the eye in the same direction.
 const circling = {
@@ -443,25 +446,73 @@ const circling = {
   tick(dt) { this.acc *= Math.exp(-dt * .25); },
 };
 
-const GESTURES = [circling];
+// Creeping up on it: moving slowly, but getting closer. Emits how much closer.
+const creeping = {
+  lastR: null,
+  sample(p) {
+    const r = Math.hypot(...p.eye);
+    if (this.lastR !== null && r < this.lastR && r < 2.2 && p.speed < 160) bus.emit('creep', (this.lastR - r) * (2.2 - r));
+    this.lastR = r;
+  },
+};
 
+// Shaking: several short, fast direction reversals in a row. Circling never
+// reverses between two samples, so the two gestures don't trip each other.
+const shaking = {
+  lastV: null, segX: 0, segY: 0, segT: 0, count: 0,
+  sample(p, t) {
+    const v = [p.x - (this.px ?? p.x), p.y - (this.py ?? p.y)];
+    this.px = p.x; this.py = p.y;
+    const len = Math.hypot(...v);
+    if (len < 2) return;
+    const lv = this.lastV;
+    if (lv && v[0] * lv[0] + v[1] * lv[1] < -.5 * len * Math.hypot(...lv)) {   // turned back
+      const seg = Math.hypot(p.x - this.segX, p.y - this.segY), dur = t - this.segT;
+      this.count = seg < 160 && dur < .3 ? this.count + 1 : 0;
+      this.segX = p.x; this.segY = p.y; this.segT = t;
+      if (this.count >= 4) { this.count = 0; bus.emit('shaken', t); }
+    }
+    this.lastV = v;
+  },
+};
+
+// Press and hold on the eye.
+const holding = {
+  down: false, since: 0, active: false,
+  start(t) { this.down = true; this.since = t; },
+  stop() { this.down = false; },
+  tick(dt, t) {
+    const on = this.down && t - this.since > .25;
+    if (on !== this.active) bus.emit(on ? 'hold' : 'release', t);
+    this.active = on;
+  },
+};
+
+const GESTURES = [circling, creeping, shaking, holding];
+
+// 'input' tells behaviour that someone is there: kind is 'move', 'press' or 'key'.
 addEventListener('pointermove', e => {
   const t = now(), dx = e.clientX - pointer.x, dy = e.clientY - pointer.y;
   pointer.speed = Math.hypot(dx, dy) / Math.max(t - pointer.t, 1e-3);
   pointer.x = e.clientX; pointer.y = e.clientY; pointer.t = t;
   pointer.eye = toEye(e.clientX, e.clientY); pointer.lastMove = t;
   for (const g of GESTURES) g.sample?.(pointer, t);
-  bus.emit('move', pointer);
-  if (Math.hypot(dx, dy) > 3) bus.emit('input', t);   // ignore pointer jitter
+  pointer.travel += Math.hypot(dx, dy);
+  if (pointer.travel > 3) {   // ignore pointer jitter
+    pointer.travel = 0;
+    bus.emit('input', {t, kind: 'move', speed: pointer.speed});
+  }
 });
 document.addEventListener('pointerleave', () => { pointer.lastMove = -99; });
 canvas.addEventListener('pointerdown', e => {
   const t = now();
   pointer.eye = toEye(e.clientX, e.clientY); pointer.lastMove = t;
-  bus.emit('input', t);
+  bus.emit('input', {t, kind: 'press'});
   const [x, y] = pointer.eye;
-  if (x * x + (y / .5) ** 2 < 1) bus.emit('poke', {x, y, t});
+  if (x * x + (y / .5) ** 2 < 1) { bus.emit('poke', {x, y, t}); holding.start(t); }
 });
+addEventListener('pointerup', () => holding.stop());
+addEventListener('pointercancel', () => holding.stop());
 
 /* =====================================================================
    8. Mood
@@ -485,15 +536,17 @@ const E = {
   squint: 1, pupil: .13,
   poke: -9, pokeDir: [0, 0],
   spin: 0, spinDir: 1, wasDizzy: false, shakeOff: -99,
+  squeezed: false, squeeze: 0, lastGrumble: -99,
 };
-const sleep = {level: 0, asleep: false, lastInput: 0, nextZ: 0, zs: []};
+const sleep = {level: 0, asleep: false, lastInput: 0, nextZ: 0, zs: [], peek: 0, peekUntil: 0};
+const PEEK_SPEED = 350;   // css px/s: moving slower than this, a sleeping eye only peeks
 
 function blink(t) { if (t - E.blinkStart > .25) E.blinkStart = t; }
 function gazeFor(v) {   // map a point in eye units to a clamped gaze offset
   const k = Math.hypot(v[0], v[1]) || 1e-6, m = k / (k + .6);
   return [v[0] / k * m * .5, v[1] / k * m * .26];
 }
-const tracking = t => pointer.eye && t - pointer.lastMove < 4;
+const tracking = t => pointer.eye && t - pointer.lastMove < 4 + 8 * mood.suspicion;   // suspicious eyes keep watching
 
 function wake(t) {
   if (sleep.asleep || sleep.level > .4) { feel('fear', 1); sleep.zs.length = 0; }
@@ -507,6 +560,8 @@ function updateSleep(t, dt) {
     if (!reduced && sleep.level > .35 && sleep.level < .95 && Math.random() < dt * .15) sleep.level -= .45;   // nods off, catches itself
     if (sleep.level >= 1) fallAsleep(t);
   }
+  sleep.peek = approach(sleep.peek, sleep.asleep && t < sleep.peekUntil ? 1 : 0, 5, dt);
+  if (sleep.peek > .1) sleep.nextZ = t + 1;   // no snoring while peeking
   if (sleep.asleep && t > sleep.nextZ) { sleep.zs.push(t); sleep.nextZ = t + 1.5; }
   while (sleep.zs.length && t - sleep.zs[0] > 3.6) sleep.zs.shift();
 }
@@ -516,11 +571,22 @@ function updateDizzy(t, dt) {
   if (E.wasDizzy && dz === 0) { blink(t); E.shakeOff = t; }   // blink hard, shake it off
   E.wasDizzy = dz > 0;
   E.spin += dt * E.spinDir * 10 * dz;
+  // still recovering: the odd involuntary twitch, rarer as it settles
+  if (!reduced && dz < 1 && mood.dizzy > .03 && Math.random() < dt * 3 * mood.dizzy) {
+    E.gaze[0] += rnd(-.08, .08); E.gaze[1] += rnd(-.04, .04);
+    if (Math.random() < .3) blink(t);
+  }
 }
 
 function chooseTarget(t) {
+  const peeking = sleep.asleep && sleep.peek > .1;
   if (t - E.poke < .7) E.target = E.pokeDir;
+  else if (peeking && pointer.eye) E.target = gazeFor(pointer.eye);
   else if (sleep.level > 0) E.target = [0, -.1 * sleep.level];
+  else if (tracking(t) && mood.annoyance > .6) {   // fed up: pointedly looks away from you
+    const g = gazeFor(pointer.eye);
+    E.target = [-g[0] * .8, -g[1] * .5 + .05];
+  }
   else if (tracking(t)) E.target = gazeFor(pointer.eye);
   else if (reduced) E.target = [0, 0];
   else if (t > E.nextWander) {
@@ -561,6 +627,7 @@ function updateBlinkAndPupil(t, dt) {
   }
   const flinching = t - E.poke < .4;
   E.squint = approach(E.squint, flinching ? .18 : 1, flinching ? 30 : 6, dt);
+  E.squeeze = approach(E.squeeze, E.squeezed ? 1 : 0, E.squeezed ? 12 : 3, dt);
 
   let pt = .12;   // dilates when the cursor is close, shrinks when poked or scared
   if (tracking(t)) pt = .09 + .1 * clamp01((1.6 - Math.hypot(...pointer.eye)) / 1.4);
@@ -572,16 +639,56 @@ function updateBlinkAndPupil(t, dt) {
 /* =====================================================================
    10. Behaviour: how events change the eye
    ===================================================================== */
-bus.on('input', wake);
+bus.on('input', ({t, kind, speed}) => {
+  // a sleeping eye only peeks at slow, careful movement; anything else wakes it
+  if (sleep.asleep && kind === 'move' && speed < PEEK_SPEED) { sleep.peekUntil = t + 1.6; return; }
+  wake(t);
+});
 bus.on('circled', dir => {
   if (reduced || mood.dizzy > .3) return;
   mood.dizzy = 1; E.spinDir = dir;
 });
-bus.on('poke', ({x, y, t}) => {   // flinch and look away
+bus.on('poke', ({x, y, t}) => {   // flinch and look away, and get a little more fed up each time
   E.poke = t;
   const k = Math.hypot(x, y) || 1;
   E.pokeDir = [-x / k * .45, -y / k * .2 + rnd(-.05, .05)];
+  feel('annoyance', .22);
+  const grumble = mood.annoyance > .9 ? 'stop it.' : mood.annoyance > .75 ? 'hey.' : mood.annoyance > .55 ? 'ow.' : '';
+  if (grumble && t - E.lastGrumble > 2.5) { say(grumble, {life: 1.8}); E.lastGrumble = t; }
 });
+bus.on('creep', amount => feel('suspicion', amount * .9));
+bus.on('hold', () => { E.squeezed = true; });
+bus.on('release', t => { E.squeezed = false; blink(t); feel('annoyance', .15); });
+bus.on('shaken', t => { feel('fear', 1); blink(t); });
+
+// Coming back to the tab after a while: it was caught off guard.
+let hiddenAt = 0, hiddenSleep = 0;
+document.addEventListener('visibilitychange', () => {
+  const t = now();
+  if (document.hidden) {
+    hiddenAt = t;
+    // the loop is paused in a hidden tab, so let a timer close the tab icon's eye instead
+    hiddenSleep = setTimeout(() => setTabAsleep(true), (SLEEP_AFTER + 10) * 1000);
+    return;
+  }
+  clearTimeout(hiddenSleep);
+  if (t - hiddenAt > 8) {
+    sleep.asleep = false; sleep.level = 0; sleep.lastInput = t;
+    feel('fear', 1); blink(t);
+  }
+});
+
+// The tab icon and title follow the eye: closed and "zzz" while it sleeps.
+const favicon = document.getElementById('favicon');
+const ICON_OPEN = favicon.href;
+const ICON_SHUT = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%2307080b'/><path d='M3 15Q16 26 29 15' fill='none' stroke='%23f0f2f8' stroke-width='2.5'/><path d='M9 21l-2 3M16 23v3.5M23 21l2 3' stroke='%23f0f2f8' stroke-width='2'/></svg>";
+let tabAsleep = false;
+function setTabAsleep(on) {
+  if (on === tabAsleep) return;
+  tabAsleep = on;
+  favicon.href = on ? ICON_SHUT : ICON_OPEN;
+  document.title = on ? 'Ulf Benjaminsson · zzz' : 'Ulf Benjaminsson';
+}
 
 function update(t, dt) {
   for (const g of GESTURES) g.tick?.(dt, t);
@@ -591,6 +698,7 @@ function update(t, dt) {
   chooseTarget(t);
   moveEyes(t, dt);
   updateBlinkAndPupil(t, dt);
+  setTabAsleep(sleep.asleep);
 }
 
 // The expression: how far the lids are open, from everything the eye is feeling.
@@ -598,8 +706,9 @@ function face(t) {
   const e = t - E.blinkStart;
   let lid = e < .07 ? 1 - e / .07 : e < .1 ? 0 : e < .21 ? (e - .1) / .11 : 1;
   lid = lid * lid * (3 - 2 * lid);
-  const sleepy = sleep.asleep ? 0 : 1 - sleep.level;
+  const sleepy = sleep.asleep ? .2 * sleep.peek : 1 - sleep.level;   // asleep: shut, or a sliver to peek
   return lid * E.squint * sleepy
+    * (1 - .93 * E.squeeze)
     * (1 - .35 * dizziness())
     * (1 - .45 * mood.suspicion)
     * (1 - .25 * mood.annoyance)
@@ -654,7 +763,11 @@ function frame() {
   const t = now(), dt = Math.min(t - prev, .05); prev = t;
   update(t, dt);
   const open = face(t);
-  const sick = (a) => c3(a.map((v, i) => v + (SICK[i] - v) * .6 * dizziness()));   // a little seasick
+  const seasick = .6 * dizziness(), cross = .35 * smoothstep(.4, 1, mood.annoyance);
+  const tinted = a => c3(a.map((v, i) => {   // a little green when dizzy, a little red when annoyed
+    const s = v + (SICK[i] - v) * seasick;
+    return s + (ANGRY[i] - s) * cross;
+  }));
 
   text.begin();
   drawNotes(t);
@@ -674,8 +787,8 @@ function frame() {
   gl.uniform1f(P1.u.uDizzy, dizziness());
   gl.uniform1f(P1.u.uSpin, E.spin);
   gl.uniform4fv(P1.u['uZ[0]'], packZs(t));
-  gl.uniform3fv(P1.u.uTint, sick(PAL[pal].tint));
-  gl.uniform3fv(P1.u.uIris, sick(PAL[pal].iris));
+  gl.uniform3fv(P1.u.uTint, tinted(PAL[pal].tint));
+  gl.uniform3fv(P1.u.uIris, tinted(PAL[pal].iris));
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -712,7 +825,7 @@ document.getElementById('hide').onclick = () => toggleCard(true);
 showBtn.onclick = () => toggleCard(false);
 document.getElementById('pal').onclick = () => setPal(pal + 1);
 addEventListener('keydown', e => {
-  bus.emit('input', now());
+  bus.emit('input', {t: now(), kind: 'key'});
   feedKey(e.key);
   if (e.target.closest && e.target.closest('a')) return;
   if (e.key === ' ') { e.preventDefault(); toggleCard(); }
