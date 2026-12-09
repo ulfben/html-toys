@@ -1,0 +1,4 @@
+# I see you.
+
+User-agent: *
+Allow: /
