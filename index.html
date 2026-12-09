@@ -53,6 +53,9 @@ button:hover,button:focus-visible{color:var(--fg);outline:none}
 kbd{font:inherit;color:var(--fg)}
 #show{position:fixed;left:16px;bottom:14px;font-size:12px;color:var(--dim);opacity:0;pointer-events:none;transition:opacity .35s}
 #show.on{opacity:.8;pointer-events:auto}
+/* the invisible field that brings up a phone's keyboard; 16px stops iOS zooming in on focus */
+.say-in{position:fixed;left:50%;top:30%;width:1px;height:1px;opacity:0;border:0;padding:0;
+  font-size:16px;caret-color:transparent;pointer-events:none}
 /* the ~ terminal drops down from the top */
 .term{position:fixed;left:0;right:0;top:0;max-height:45vh;display:flex;flex-direction:column;
   padding:12px clamp(16px,4vw,48px);background:rgba(7,8,11,.9);border-bottom:1px solid rgba(255,255,255,.1);
@@ -76,6 +79,8 @@ kbd{font:inherit;color:var(--fg)}
 </head>
 <body>
 <canvas id="c" aria-hidden="true"></canvas>
+<input id="say-in" class="say-in" type="text" autocomplete="off" autocorrect="off" autocapitalize="off"
+  spellcheck="false" enterkeyhint="go" aria-label="Type to the eye">
 
 <aside class="card" id="card">
   <h1>Ulf Benjaminsson</h1>
@@ -459,16 +464,20 @@ setCharset(DEFAULT_CHARS);
 const CELL = {across: 80, min: 5, max: 9, aspect: 16 / 9};
 const ZOOMS = [.67, .78, .89, 1, 1.22, 1.44];
 let zoomIdx = 3, W, H, dpr, cw, ch, cols, rows, scale, cx, cy;
+const keyboardUp = () => document.activeElement?.id === 'say-in';
 function resize() {
   dpr = Math.min(devicePixelRatio || 1, 2);
   W = canvas.width = Math.round(innerWidth * dpr);
   H = canvas.height = Math.round(innerHeight * dpr);
-  scale = Math.min(W * 0.44, H * 0.42);
+  // while a phone keyboard is up, centre the eye in the part of the screen still visible
+  const vv = keyboardUp() && window.visualViewport;
+  const visH = vv ? vv.height * dpr : H, visTop = vv ? vv.offsetTop * dpr : 0;
+  scale = Math.min(W * 0.44, visH * 0.42);
   const eyeWidth = 2 * scale / dpr;   // css px
   const cell = Math.min(CELL.max, Math.max(CELL.min, eyeWidth / CELL.across)) * ZOOMS[zoomIdx];
   cw = Math.max(3, Math.round(cell * dpr)); ch = Math.round(cell * CELL.aspect * dpr);
   cols = Math.ceil(W / cw); rows = Math.ceil(H / ch);
-  cx = W / 2; cy = H * 0.56;
+  cx = W / 2; cy = H - visTop - visH * 0.44;   // gl y runs up from the bottom
   gl.bindTexture(gl.TEXTURE_2D, sceneTex);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, cols, rows, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
   gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
@@ -646,7 +655,7 @@ const touch = {
     if (this.longFired || t - this.t > .5) return;
     const dx = e.clientX - this.x, dy = e.clientY - this.y, d = Math.hypot(dx, dy);
     if (d > 40) bus.emit('swipe', Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? '→' : '←') : (dy > 0 ? '↓' : '↑'));
-    else if (d < 12) bus.emit('tap', {t, finger: e.pointerType === 'touch'});
+    else if (d < 12) bus.emit('tap', {t, finger: e.pointerType === 'touch', at: toEye(e.clientX, e.clientY)});
   },
   tick(dt, t) {
     if (this.down && !this.moved && !this.inEye && !this.longFired && t - this.t > .6) {
@@ -1038,8 +1047,8 @@ const LINE_COMMANDS = ['say', 'iris', 'sleep', 'wake', 'dream', 'color', 'colour
 const line = {text: '', lastKey: -9, vanishAt: null, checked: true};
 
 const lastWord = s => s.trim().split(' ').pop().toLowerCase();
-function lineClear() { line.text = ''; line.vanishAt = null; line.checked = true; }
-function lineVanish(t) { if (line.text) line.vanishAt = t; line.checked = true; }
+function lineClear() { line.text = ''; line.vanishAt = null; line.checked = true; sayIn.value = ''; }
+function lineVanish(t) { if (line.text) line.vanishAt = t; line.checked = true; sayIn.value = ''; }   // the phone field empties with the line
 const vanishing = t => line.vanishAt !== null && t - line.vanishAt < LINE.vanish;
 // Being typed or still on show; not winking out or faded.
 const lineLive = t => !!line.text && line.vanishAt === null && t - line.lastKey < LINE.linger + LINE.fade;
@@ -1089,6 +1098,33 @@ function drawLine(t) {
   }
   text.putAt(0, LINE.y, s, alpha * .95);
 }
+// Phones: an invisible field under the eye brings up the keyboard. Phone keyboards often report
+// keys as "Unidentified", so instead of key events we compare the field's text with what it held
+// before and feed the difference to the line, letter by letter. That also copes with autocorrect
+// swapping a word. The field always mirrors the line, and empties when the line winks out.
+// It opens from the "type" button in the long-press menu, or a tap just under the eye.
+const sayIn = document.getElementById('say-in');
+function startTyping() { sayIn.value = ''; sayIn.focus(); resize(); }
+function syncField() { sayIn.value = line.vanishAt === null ? line.text : ''; }
+sayIn.addEventListener('input', () => {
+  const t = now(), was = line.vanishAt === null ? line.text : '', is = sayIn.value;
+  let same = 0;
+  while (same < was.length && same < is.length && was[same] === is[same]) same++;
+  for (let i = same; i < was.length; i++) lineKey('Backspace', t);
+  for (const ch of is.slice(same)) lineKey(ch, t);
+  bus.emit('input', {t, kind: 'key'});
+  syncField();
+});
+sayIn.addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); lineKey('Enter', now()); syncField(); }
+  else if (e.key === 'Escape') sayIn.blur();
+});
+sayIn.addEventListener('blur', resize);   // keyboard gone: the eye moves back
+// A tap on the empty space just under the eye, where the text appears, starts typing.
+bus.on('tap', ({finger, at}) => {
+  if (finger && at && Math.abs(at[0]) < 1.1 && at[1] < -.42 && at[1] > -.95) startTyping();
+});
+
 // While someone is typing, the eye looks at the cursor.
 function readingTarget(t) {
   if (!line.text || line.vanishAt !== null || t - line.lastKey > 1.5) return null;
@@ -1392,7 +1428,7 @@ COMMANDS.twin = () => { window.eye.twin(); };
 
 // Buttons for those without a keyboard. Most close the menu so the eye can be seen;
 // colour stays open so you can flick through.
-const CHIPS = ['hello', 'sleep', 'dream', 'twin', 'color', 'ulf', 'hal', 'mordor', 'sheikah', 'eye', 'close'];
+const CHIPS = ['type', 'hello', 'sleep', 'dream', 'twin', 'color', 'ulf', 'hal', 'mordor', 'sheikah', 'eye', 'close'];
 const KEEP_OPEN = ['color'];
 const termChips = document.getElementById('term-chips');
 for (const name of CHIPS) {
@@ -1400,6 +1436,7 @@ for (const name of CHIPS) {
   b.textContent = name;
   b.onclick = () => {
     if (name === 'close') { openTerminal(false); return; }
+    if (name === 'type') { openTerminal(false); startTyping(); return; }
     run(name);
     if (!KEEP_OPEN.includes(name)) openTerminal(false);
   };
@@ -1452,6 +1489,7 @@ showBtn.onclick = () => toggleCard(false);
 document.getElementById('pal').onclick = () => setPal(pal + 1);
 addEventListener('keydown', e => {
   bus.emit('input', {t: now(), kind: 'key'});
+  if (e.target === sayIn) return;   // the phone field reports what was typed itself (section 12)
   if (terminalKey(e)) return;
   if (e.ctrlKey || e.metaKey || e.altKey) return;   // leave Ctrl+C and friends to the browser
   const t = now();
@@ -1474,6 +1512,8 @@ addEventListener('keydown', e => {
    Go
    ===================================================================== */
 addEventListener('resize', resize);
+visualViewport?.addEventListener('resize', resize);   // a phone keyboard opening or closing
+visualViewport?.addEventListener('scroll', resize);
 resize();
 setPal(0);
 requestAnimationFrame(frame);
