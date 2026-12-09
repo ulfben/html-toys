@@ -1218,7 +1218,8 @@ Object.assign(window.eye, {
 MODES.dream = 4;          // added after the cheat loop: you can't type your way into a dream
 const boids = [], boidData = new Float32Array(40 * 4);
 const BOID = {
-  speed: reduced ? .18 : .45, sight: .4, flee: .5,
+  speed: reduced ? .18 : .45, sight: .4,
+  fear: .55, ahead: .8,        // the pointer's keep-out circle, and how many seconds ahead they look for it
   apart: .2, push: 2.5,        // personal space, and how hard they keep it
   gather: .4, align: .8,       // pull towards neighbours, and towards their heading
   wander: 1.5,                 // each boid's own drifting whim, so they don't fly in lockstep
@@ -1266,9 +1267,18 @@ function updateDream(t, dt) {
     // random walk: a turning rate that drifts and relaxes back to straight, applied sideways
     me.turn += rnd(-1, 1) * BOID.wander * Math.sqrt(dt) - me.turn * 1.5 * dt;   // sqrt(dt): same wobble at any frame rate
     ax -= me.vy * me.turn; ay += me.vx * me.turn;
-    if (near) {   // the pointer is a predator
-      const dx = me.x - near[0], dy = me.y - near[1], d = Math.hypot(dx, dy);
-      if (d < BOID.flee) { const k = (BOID.flee - d) / BOID.flee * 6 / (d + 1e-3); ax += dx * k; ay += dy * k; }
+    if (near) {   // the pointer is a predator: swerve around it before getting there
+      // the point of the path ahead (the next `ahead` seconds) that passes closest to the pointer;
+      // pushing that point out of the circle turns the boid sideways early instead of bouncing off
+      const px = near[0] - me.x, py = near[1] - me.y;
+      const lx = me.vx * BOID.ahead, ly = me.vy * BOID.ahead;
+      const u = clamp01((px * lx + py * ly) / (lx * lx + ly * ly + 1e-6));
+      let dx = me.x + lx * u - near[0], dy = me.y + ly * u - near[1], d = Math.hypot(dx, dy);
+      if (d < 1e-3) { dx = -me.vy; dy = me.vx; d = Math.hypot(dx, dy) || 1; }   // dead centre: pick a side
+      if (d < BOID.fear) {
+        const k = (BOID.fear - d) / BOID.fear * 5 / d / (1 + u);   // nearer in time, harder
+        ax += dx * k; ay += dy * k;
+      }
     }
     me.vx += ax * dt; me.vy += ay * dt;
     const sp = Math.hypot(me.vx, me.vy) || 1, target = BOID.speed * (near ? 1.6 : 1);
