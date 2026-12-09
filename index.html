@@ -122,6 +122,29 @@ console.log('%cpsst: eye.help()', 'font-family:monospace;color:#7d8494');
 <script>
 (() => {
 /* =====================================================================
+   How this page works
+   
+   Every frame (section 18):
+     input      gestures (7) turn pointer moves into events: "poke", "circled", ...
+     behaviour  reacts to those events (10) by changing moods (8) and the body (9)
+     face()     turns moods and the body into how far the lids are open
+     text       features write real letters into the text layer (5)
+     pass 1     draws the scene once per character cell (3)
+     pass 2     draws a glyph in every cell, picked by its brightness (3)
+   
+   Words used throughout:
+     eye units   positions relative to the eye: origin at its centre, y up,
+                 and the eye's half-width is 1 (section 6)
+     cell        one character on screen; the grid is cols x rows cells
+     brightness  0..1 per cell, from pass 1; more brightness, a denser glyph
+     ramp        the glyphs sorted by how much ink they use (section 2)
+   
+   Features plug in without touching the code around them: they listen for
+   events with bus.on(), and add codes and commands to the CHEATS and
+   COMMANDS tables (sections 11 and 19).
+   ===================================================================== */
+
+/* =====================================================================
    1. Setup
    ===================================================================== */
 const canvas = document.getElementById('c');
@@ -775,7 +798,7 @@ function updateDizzy(t, dt) {
 function chooseTarget(t) {
   const peeking = sleep.asleep && sleep.peek > .1, reading = readingTarget(t);
   if (t - E.poke < .7) E.target = E.pokeDir;
-  else if (reading) E.target = reading;   // follows the text being typed
+  else if (reading) E.target = reading;   // follows the text being typed (section 13)
   else if (peeking && pointer.eye) E.target = gazeFor(pointer.eye);
   else if (sleep.level > 0) E.target = [0, -.1 * sleep.level];
   else if (tracking(t) && mood.annoyance > .6) {   // fed up: pointedly looks away from you
@@ -837,7 +860,7 @@ function updateBlinkAndPupil(t, dt) {
    ===================================================================== */
 bus.on('input', ({t, kind, speed, finger}) => {
   // a sleeping eye only peeks at slow, careful movement; anything else wakes it
-  if (sleep.asleep && dreaming() && kind === 'press' && finger) return;   // fingers play with the flock; a tap wakes (section 14)
+  if (sleep.asleep && dreaming() && kind === 'press' && finger) return;   // fingers play with the flock; a tap wakes (section 17)
   if (sleep.asleep && kind === 'move' && dreaming()) { if (speed < DREAM_WAKE_SPEED) return; }   // play with the flock
   else if (sleep.asleep && kind === 'move' && speed < PEEK_SPEED) { sleep.peekUntil = t + 1.6; return; }
   wake(t);
@@ -914,8 +937,14 @@ function face(t) {
 }
 
 /* =====================================================================
-   11. Cheat codes and the console API
-   Typed sequences map to actions. Features add their own entries.
+   11. Codes and the console API
+   Features register themselves in two tables as they are defined:
+   CHEATS maps a code to an action, and COMMANDS (section 19) maps
+   terminal commands to functions that return their output.
+   A code is either a word ("hal"), which fires once you finish typing
+   it (section 13), or a sequence with arrows or taps (the Konami code),
+   which fires the moment it is complete (feedKey, below).
+   window.eye is the console API; it too grows section by section.
    ===================================================================== */
 const CHEATS = {};   // typed sequence -> function
 const KEY_NAMES = {ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→'};
@@ -924,7 +953,7 @@ let typed = '';
 bus.on('swipe', arrow => feedKey(arrow));
 bus.on('tap', () => feedKey('•'));
 // Sequences with arrows or taps (the Konami code) fire the moment they're complete.
-// Codes that are plain words fire when the word is finished; see typing in section 12.
+// Codes that are plain words fire when the word is finished; see typing in section 13.
 const isSequence = code => /[↑↓←→•]/.test(code);
 function feedKey(key) {   // returns true if a code fired
   const k = KEY_NAMES[key] || (key.length === 1 ? key.toLowerCase() : '');
@@ -947,7 +976,8 @@ window.eye = {
 
 /* =====================================================================
    12. Messages
-   Words hidden in the render, for people who look closely.
+   Words hidden in the render, for people who look closely: phrases in
+   the iris, words that surface while it sleeps, and now and then my name.
    ===================================================================== */
 const pick = list => list[Math.floor(Math.random() * list.length)];
 
@@ -1003,7 +1033,7 @@ function showSignature(t) {
   Object.assign(signature, {at: t, x: Math.cos(a) * rr / .85, y: Math.sin(a) * rr / 1.55, next: t + rnd(40, 90)});
 }
 function drawSignature(t) {
-  if (t > signature.next && !sleep.asleep && !mode.id) showSignature(t);
+  if (t > signature.next && !sleep.asleep && !mode.id) showSignature(t);   // not mid-transformation (section 16)
   if (signature.at === null) return;
   const age = t - signature.at;
   if (age > 5) { signature.at = null; return; }
@@ -1011,40 +1041,21 @@ function drawSignature(t) {
 }
 CHEATS.ulf = () => { showSignature(now()); window.eye.iris('ulf'); };
 
-// Ctrl+C with nothing selected copies the eye itself, as text.
-function asciiSnapshot() {
-  const px = new Uint8Array(cols * rows * 4);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-  gl.readPixels(0, 0, cols, rows, gl.RGBA, gl.UNSIGNED_BYTE, px);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-  const lines = [];
-  for (let r = rows - 1; r >= 0; r--) {   // GL rows run bottom-up
-    let line = '';
-    for (let c = 0; c < cols; c++) {
-      const b = px[(r * cols + c) * 4 + 3] / 255;
-      line += atlas.ramp[Math.round(b ** .85 * (atlas.nRamp - 1))];
-    }
-    lines.push(line.trimEnd());
-  }
-  while (lines.length && !lines[0]) lines.shift();
-  while (lines.length && !lines[lines.length - 1]) lines.pop();
-  const indent = Math.min(...lines.filter(Boolean).map(l => l.length - l.trimStart().length));
-  return lines.map(l => l.slice(indent)).join('\n');
-}
-const COPY_SIGNATURE = '\n\n    you copied an eye. every good student checks the source.\n    ulfbenjaminsson.com\n';
-document.addEventListener('copy', e => {
-  if (String(getSelection())) return;   // a real selection: leave it alone
-  e.clipboardData.setData('text/plain', asciiSnapshot() + COPY_SIGNATURE);
-  e.preventDefault();
-  say('copied.', {life: 1.8});
+Object.assign(window.eye, {
+  iris(phrase = pick(IRIS_PHRASES)) { irisPhrase = String(phrase); irisPinnedUntil = now() + 6; },
 });
 
-// Typing on the page writes the text under the eye, and the eye reads along, with the last
-// word mirrored in its iris. Finishing a word the eye knows (a space, Enter or a short pause)
-// winks the line away and does the thing. On Enter, a few commands work as well ("color red",
-// "say hi", "dream"). Anything else lingers for a few seconds and fades.
+/* =====================================================================
+   13. Typing
+   Whatever is typed on the page appears under the eye, and the eye reads
+   along with the last word mirrored in its iris. Finishing a word the eye
+   knows (a space, Enter or a short pause) winks the line away and runs it;
+   Enter also runs a few commands ("color red", "say hi"). Anything else
+   lingers for a few seconds and fades.
+   ===================================================================== */
 const LINE = {y: -.6, max: 40, linger: 4, fade: 1.5, pause: .6, vanish: .4};
 const LINE_COMMANDS = ['say', 'iris', 'sleep', 'wake', 'dream', 'color', 'colour', 'eye', 'reset', 'twin'];
+const sayIn = document.getElementById('say-in');   // the phone's typing field, further down
 const line = {text: '', lastKey: -9, vanishAt: null, checked: true};
 
 const lastWord = s => s.trim().split(' ').pop().toLowerCase();
@@ -1061,7 +1072,7 @@ function tryCode(t) {   // fire the last word if it is a code the eye knows
   lineVanish(t); CHEATS[w]();
   return true;
 }
-function runLine(t) {   // Enter: a few terminal commands work from the page too
+function runLine(t) {   // Enter: a few terminal commands (section 19) work from the page too
   const [cmd = '', ...rest] = line.text.trim().split(' ');
   const name = cmd.toLowerCase();
   if (!LINE_COMMANDS.includes(name)) return;
@@ -1104,7 +1115,6 @@ function drawLine(t) {
 // before and feed the difference to the line, letter by letter. That also copes with autocorrect
 // swapping a word. The field always mirrors the line, and empties when the line winks out.
 // It opens from the "type" button in the long-press menu, or a tap just under the eye.
-const sayIn = document.getElementById('say-in');
 function startTyping() { sayIn.value = ''; sayIn.focus(); resize(); }
 function syncField() { sayIn.value = line.vanishAt === null ? line.text : ''; }
 sayIn.addEventListener('input', () => {
@@ -1137,6 +1147,7 @@ function readingTarget(t) {
   return gazeFor([x, LINE.y]);
 }
 
+// Everything sections 12 and 13 write into the text layer, each frame.
 function drawMessages(t, open) {
   updateSleepWords(t);
   drawSleepWords(t);
@@ -1146,15 +1157,44 @@ function drawMessages(t, open) {
   drawIrisText(t, open);
 }
 
+/* =====================================================================
+   14. Copying the eye
+   ===================================================================== */
+// Ctrl+C with nothing selected copies the eye itself, as text.
+function asciiSnapshot() {
+  const px = new Uint8Array(cols * rows * 4);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.readPixels(0, 0, cols, rows, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  const lines = [];
+  for (let r = rows - 1; r >= 0; r--) {   // GL rows run bottom-up
+    let line = '';
+    for (let c = 0; c < cols; c++) {
+      const b = px[(r * cols + c) * 4 + 3] / 255;
+      line += atlas.ramp[Math.round(b ** .85 * (atlas.nRamp - 1))];
+    }
+    lines.push(line.trimEnd());
+  }
+  while (lines.length && !lines[0]) lines.shift();
+  while (lines.length && !lines[lines.length - 1]) lines.pop();
+  const indent = Math.min(...lines.filter(Boolean).map(l => l.length - l.trimStart().length));
+  return lines.map(l => l.slice(indent)).join('\n');
+}
+const COPY_SIGNATURE = '\n\n    you copied an eye. every good student checks the source.\n    ulfbenjaminsson.com\n';
+document.addEventListener('copy', e => {
+  if (String(getSelection())) return;   // a real selection: leave it alone
+  e.clipboardData.setData('text/plain', asciiSnapshot() + COPY_SIGNATURE);
+  e.preventDefault();
+  say('copied.', {life: 1.8});
+});
+
 Object.assign(window.eye, {
   ascii() { return asciiSnapshot(); },
-  iris(phrase = pick(IRIS_PHRASES)) { irisPhrase = String(phrase); irisPinnedUntil = now() + 6; },
 });
 
 /* =====================================================================
-   13. Codes and transformations
-   Typed words change the eye. Transformations are alternative scenes in
-   the shader; the grid dissolves into them and back.
+   15. Wink and twin
+   Two small tricks: "hello" winks, and the Konami code opens a second eye.
    ===================================================================== */
 // "hello": a wink.
 let winkStart = -9;
@@ -1176,7 +1216,16 @@ function updateTwin(t, dt) {
   twin.gaze[1] = approach(twin.gaze[1], v[1], 20, dt);
 }
 
-// Transformations. Each lasts a while, or until Escape.
+Object.assign(window.eye, {
+  twin(on = !twin.on) { twin.on = on; },
+});
+
+/* =====================================================================
+   16. Transformations
+   Alternative scenes in the shader (hal, mordor, sheikah, and the dream
+   in section 17). The grid dissolves into them cell by cell, and back.
+   Each lasts a while, or until Escape; "eye" puts everything back.
+   ===================================================================== */
 const MODES = {hal: 1, mordor: 2, sheikah: 3};
 const mode = {id: 0, target: 0, mix: 0, until: 0, lastLine: -99};
 function setMode(name, secs = 20) { mode.target = MODES[name] || 0; mode.until = now() + secs; }
@@ -1206,11 +1255,19 @@ function escapeMode(t) { if (!halRefuses(t)) mode.target = 0; }   // Escape leav
 
 Object.assign(window.eye, {
   mode(name) { setMode(name); },
-  twin(on = !twin.on) { twin.on = on; },
 });
 
+// "eye" puts everything back: no transformation, one eye, normal colour, calm.
+CHEATS.eye = () => {
+  mode.target = 0; twin.on = false;
+  setPal(0);
+  wake(now());
+  for (const k in mood) mood[k] = 0;
+  say('hello again.', {life: 2});
+};
+
 /* =====================================================================
-   14. Dream
+   17. Dream
    On request (the dream command or button, or eye.dream()), the eye falls
    asleep and dissolves into a dream: a flock of boids. Moving the pointer
    scatters them; a click, key, tap or hard flick wakes the eye. It never
@@ -1302,17 +1359,9 @@ Object.assign(window.eye, {
   dream() { fallAsleep(now()); startDream(); },
 });
 
-// "eye" puts everything back: no transformation, one eye, normal colour, calm.
-CHEATS.eye = () => {
-  mode.target = 0; twin.on = false;
-  setPal(0);
-  wake(now());
-  for (const k in mood) mood[k] = 0;
-  say('hello again.', {life: 2});
-};
 
 /* =====================================================================
-   15. Render loop
+   18. Render loop
    ===================================================================== */
 const BG = [7 / 255, 8 / 255, 11 / 255];
 const c3 = a => a.map(v => v / 255);
@@ -1395,7 +1444,7 @@ function frame() {
 }
 
 /* =====================================================================
-   16. Terminal
+   19. Terminal
    ~ (or the key left of 1) drops down a small terminal. Commands live in
    a table; any word the eye knows as a cheat code works here too.
    ===================================================================== */
@@ -1487,10 +1536,32 @@ function run(line) {
   if (out) print(out);
 }
 
-// Links can carry commands, written as you'd type them: #mordor, #say+hello+there,
-// #color+ff8800;twin (+ is a space, ; separates commands). ?cmd=mordor works too.
-// The # never reaches the server, so the page doesn't reload when one is clicked here.
-// A transformation from a link stays until Esc or "eye" instead of timing out.
+// Called first by the keydown handler; returns true when the terminal took the key.
+function terminalKey(e) {
+  const toggle = e.key === '~' || e.key === '§' || e.key === '`' || e.code === 'Backquote';
+  if (e.target !== termIn) {
+    if (toggle) { e.preventDefault(); openTerminal(true); return true; }   // from anywhere; refocuses if already open
+    if (e.key === 'Escape' && isOpen()) { openTerminal(false); return true; }
+    return false;
+  }
+  if (toggle || e.key === 'Escape') { e.preventDefault(); openTerminal(false); }
+  else if (e.key === 'Enter') { run(termIn.value); termIn.value = ''; }
+  else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+    e.preventDefault();
+    cmdAt = Math.max(0, Math.min(cmdHistory.length, cmdAt + (e.key === 'ArrowUp' ? -1 : 1)));
+    termIn.value = cmdHistory[cmdAt] ?? '';
+  }
+  return true;   // typing in the terminal never toggles the card or feeds the cheat buffer
+}
+
+/* =====================================================================
+   20. Links
+   A link can carry commands, written as you'd type them: #mordor,
+   #say+hello+there, #color+ff8800;twin (+ is a space, ; separates
+   commands). ?cmd=mordor works too. The # never reaches the server,
+   so a link on this page runs without a reload. A transformation from
+   a link stays until Esc or "eye" instead of timing out.
+   ===================================================================== */
 function linkedCommands() {
   const raw = location.hash.slice(1) || new URLSearchParams(location.search).get('cmd') || '';
   try { return decodeURIComponent(raw.replace(/\+/g, ' ')).split(';'); }
@@ -1512,26 +1583,8 @@ function runLinked() {
 }
 addEventListener('hashchange', runLinked);
 
-// Called first by the keydown handler; returns true when the terminal took the key.
-function terminalKey(e) {
-  const toggle = e.key === '~' || e.key === '§' || e.key === '`' || e.code === 'Backquote';
-  if (e.target !== termIn) {
-    if (toggle) { e.preventDefault(); openTerminal(true); return true; }   // from anywhere; refocuses if already open
-    if (e.key === 'Escape' && isOpen()) { openTerminal(false); return true; }
-    return false;
-  }
-  if (toggle || e.key === 'Escape') { e.preventDefault(); openTerminal(false); }
-  else if (e.key === 'Enter') { run(termIn.value); termIn.value = ''; }
-  else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-    e.preventDefault();
-    cmdAt = Math.max(0, Math.min(cmdHistory.length, cmdAt + (e.key === 'ArrowUp' ? -1 : 1)));
-    termIn.value = cmdHistory[cmdAt] ?? '';
-  }
-  return true;   // typing in the terminal never toggles the card or feeds the cheat buffer
-}
-
 /* =====================================================================
-   17. Card and keys
+   21. Card and keys
    ===================================================================== */
 function toggleCard(force) {
   const hide = force ?? !card.classList.contains('hidden');
@@ -1541,9 +1594,18 @@ function toggleCard(force) {
 document.getElementById('hide').onclick = () => toggleCard(true);
 showBtn.onclick = () => toggleCard(false);
 document.getElementById('pal').onclick = () => setPal(pal + 1);
+// Every key on the page comes through here, and the first rule that matches takes it:
+//   1. the phone's typing field reports on its own (section 13)
+//   2. the terminal: ~ opens it from anywhere, and it takes every key while it has focus
+//   3. Ctrl, Cmd and Alt combinations belong to the browser (Ctrl+C copies the eye, section 14)
+//   4. arrow sequences such as the Konami code
+//   5. Enter and space on a focused link or button work as usual
+//   6. Esc clears the typed line, or else leaves a transformation and shows the card
+//   7. space, [ and ] are shortcuts, but only while nothing is being typed
+//   8. everything else is typing (section 13)
 addEventListener('keydown', e => {
   bus.emit('input', {t: now(), kind: 'key'});
-  if (e.target === sayIn) return;   // the phone field reports what was typed itself (section 12)
+  if (e.target === sayIn) return;   // the phone field reports what was typed itself (section 13)
   if (terminalKey(e)) return;
   if (e.ctrlKey || e.metaKey || e.altKey) return;   // leave Ctrl+C and friends to the browser
   const t = now();
