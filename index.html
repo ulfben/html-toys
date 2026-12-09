@@ -17,6 +17,7 @@
 
        things to try: poke it. circle it. leave it alone for a while.
        or just type something. it reads, too.
+       and links can speak for you: ulfbenjaminsson.com/#mordor
 -->
 <html lang="en">
 <head>
@@ -1486,6 +1487,31 @@ function run(line) {
   if (out) print(out);
 }
 
+// Links can carry commands, written as you'd type them: #mordor, #say+hello+there,
+// #color+ff8800;twin (+ is a space, ; separates commands). ?cmd=mordor works too.
+// The # never reaches the server, so the page doesn't reload when one is clicked here.
+// A transformation from a link stays until Esc or "eye" instead of timing out.
+function linkedCommands() {
+  const raw = location.hash.slice(1) || new URLSearchParams(location.search).get('cmd') || '';
+  try { return decodeURIComponent(raw.replace(/\+/g, ' ')).split(';'); }
+  catch { return []; }   // a garbled %-escape: ignore the link
+}
+function runLinked() {
+  for (const line of linkedCommands()) {
+    const [cmd = '', ...rest] = line.trim().split(/\s+/), name = cmd.toLowerCase();
+    let out;
+    if (COMMANDS[name]) out = COMMANDS[name](rest.join(' '));
+    else if (CHEATS[name] && !isSequence(name)) CHEATS[name]();
+    else continue;
+    if (mode.target) mode.until = Infinity;
+    if (!out) continue;
+    if (!out.includes('\n')) { say(out, {life: 4}); continue; }   // one line: the eye says it
+    print('> ' + line.trim(), 'cmd'); print(out);                    // more (cat, ascii): the terminal shows it
+    openTerminal(true, {focus: false});
+  }
+}
+addEventListener('hashchange', runLinked);
+
 // Called first by the keydown handler; returns true when the terminal took the key.
 function terminalKey(e) {
   const toggle = e.key === '~' || e.key === '§' || e.key === '`' || e.code === 'Backquote';
@@ -1544,6 +1570,7 @@ visualViewport?.addEventListener('resize', resize);   // a phone keyboard openin
 visualViewport?.addEventListener('scroll', resize);
 resize();
 setPal(0);
+runLinked();   // a link like #mordor
 requestAnimationFrame(frame);
 })();
 </script>

@@ -15,3 +15,4 @@ My homepage and a collection of small web experiments. Every page is one self-co
 - `[` / `]`: smaller/bigger characters
 - Poke the eye. Circle it. Leave it alone for a while.
 - Type anything: it appears under the eye, and the eye reads along.
+- Link straight to a command: `#mordor`, `#say+hello+there`, `#color+ff8800;twin` (`+` is a space, `;` chains commands; `?cmd=mordor` works too).
