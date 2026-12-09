@@ -559,7 +559,7 @@ const bus = {
   emit(name, data) { for (const fn of this.handlers[name] || []) fn(data); },
 };
 
-const pointer = {x: 0, y: 0, t: 0, eye: null, lastMove: -99, speed: 0, travel: 0};   // css px, seconds, eye units
+const pointer = {x: 0, y: 0, t: 0, eye: null, lastMove: -99, speed: 0, travel: 0, away: true};   // css px, seconds, eye units
 
 // Three quick turns around the eye in the same direction.
 const circling = {
@@ -621,7 +621,13 @@ const GESTURES = [circling, creeping, shaking, holding];
 
 // 'input' tells behaviour that someone is there: kind is 'move', 'press' or 'key'.
 addEventListener('pointermove', e => {
-  const t = now(), dx = e.clientX - pointer.x, dy = e.clientY - pointer.y, gap = t - pointer.t;
+  const t = now();
+  if (pointer.away) {   // first move after entering the window: just note where it is, it hasn't moved
+    pointer.away = false;
+    Object.assign(pointer, {x: e.clientX, y: e.clientY, t, eye: toEye(e.clientX, e.clientY), lastMove: t, speed: 0, travel: 0});
+    return;
+  }
+  const dx = e.clientX - pointer.x, dy = e.clientY - pointer.y, gap = t - pointer.t;
   // after a pause, judge the move as if it took two frames: a small nudge is slow, a big jump is fast
   pointer.speed = Math.hypot(dx, dy) / (gap > .1 ? 1 / 30 : Math.max(gap, 1e-3));
   pointer.x = e.clientX; pointer.y = e.clientY; pointer.t = t;
@@ -633,7 +639,9 @@ addEventListener('pointermove', e => {
     bus.emit('input', {t, kind: 'move', speed: pointer.speed});
   }
 });
-document.addEventListener('pointerleave', () => { pointer.lastMove = -99; });
+// Leaving the window (relatedTarget is null when the pointer goes outside the page).
+document.addEventListener('pointerout', e => { if (!e.relatedTarget) { pointer.away = true; pointer.lastMove = -99; } });
+addEventListener('blur', () => { pointer.away = true; });
 canvas.addEventListener('pointerdown', e => {
   const t = now();
   pointer.eye = toEye(e.clientX, e.clientY); pointer.lastMove = t;
