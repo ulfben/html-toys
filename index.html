@@ -164,7 +164,8 @@ const FS_SCENE = `#version 300 es
 precision highp float;
 uniform vec2 uCell, uCenter, uGaze, uGaze2;
 uniform float uScale, uOpen, uPupil, uTime, uFlicker, uDizzy, uSpin, uWink, uAltMix;
-uniform int uAlt;     // alternative scene the grid dissolves into: 0 none, 1 HAL, 2 Mordor, 3 Sheikah
+uniform int uAlt;     // alternative scene the grid dissolves into: 0 none, 1 HAL, 2 Mordor, 3 Sheikah, 4 dream
+uniform vec4 uBoid[40];   // dream boids: xy position (eye units), zw velocity
 uniform vec3 uTint, uIris;
 uniform vec4 uZ[4];   // sleepy Zs: xy position (eye units), z size, w alpha
 uniform vec4 uEye2;   // second eye: xy centre (eye units), z size, w how far it has appeared
@@ -295,6 +296,23 @@ vec4 sheikah(vec2 p){
   return vec4(vec3(.45, .8, 1.), b);
 }
 
+// The dream: a flock of little arrows with fading wakes, over a slow drift of faint stars.
+vec4 dream(vec2 p, vec2 cell){
+  float b = 0.;
+  vec2 sc = floor(cell + vec2(uTime*1.5, 0.));          // stars drift sideways, one cell at a time
+  if (hash(sc*.37 + 1.7) > .985) b = .1 + .15*hash(sc + 5.);
+  for (int i = 0; i < 40; i++) {
+    vec2 d = p - uBoid[i].xy, v = uBoid[i].zw;
+    float sp = length(v);
+    if (dot(d, d) > .25 || sp < 1e-4) continue;          // cheap reject: farther than 0.5
+    vec2 f = v/sp;
+    float along = dot(d, f), side = abs(f.x*d.y - f.y*d.x);
+    if (along < .1 && along > -.08 && side < .07*(.1 - along)/.18) b = max(b, .55 + .35*smoothstep(-.08, .1, along));   // the arrowhead, brightest at the tip
+    else if (along < 0. && along > -.45 && side < .018) b = max(b, .35*(1. + along/.45));   // its wake
+  }
+  return vec4(uTint, b);
+}
+
 void main(){
   vec2 cell = floor(gl_FragCoord.xy);
   vec2 p0 = ((cell + .5)*uCell - uCenter) / uScale;
@@ -306,7 +324,7 @@ void main(){
   }
   // dissolve into an alternative scene: each cell flips at its own moment, with a scramble at the edge
   if (uAlt > 0 && uAltMix > 0.) {
-    vec4 alt = uAlt == 1 ? hal(p0) : uAlt == 2 ? mordor(p0) : sheikah(p0);
+    vec4 alt = uAlt == 1 ? hal(p0) : uAlt == 2 ? mordor(p0) : uAlt == 3 ? sheikah(p0) : dream(p0, cell);
     float h = hash(cell*1.37 + 4.2);
     if (h < uAltMix) s = alt;
     else if (h < uAltMix + .08) s.a = .7*hash(cell + floor(uTime*20.));
@@ -572,8 +590,8 @@ const GESTURES = [circling, creeping, shaking, holding];
 // 'input' tells behaviour that someone is there: kind is 'move', 'press' or 'key'.
 addEventListener('pointermove', e => {
   const t = now(), dx = e.clientX - pointer.x, dy = e.clientY - pointer.y, gap = t - pointer.t;
-  // after a pause, judge the move as if it took one frame: a small nudge is slow, a big jump is fast
-  pointer.speed = Math.hypot(dx, dy) / (gap > .1 ? 1 / 60 : Math.max(gap, 1e-3));
+  // after a pause, judge the move as if it took two frames: a small nudge is slow, a big jump is fast
+  pointer.speed = Math.hypot(dx, dy) / (gap > .1 ? 1 / 30 : Math.max(gap, 1e-3));
   pointer.x = e.clientX; pointer.y = e.clientY; pointer.t = t;
   pointer.eye = toEye(e.clientX, e.clientY); pointer.lastMove = t;
   for (const g of GESTURES) g.sample?.(pointer, t);
@@ -812,7 +830,7 @@ function feedKey(key) {
 
 // For the curious, and for testing: try eye.help() in the console.
 window.eye = {
-  help() { console.log('eye.sleep()  eye.wake()  eye.poke()  eye.spin(dir)  eye.say(text)  eye.iris(text)  eye.ascii()  eye.mode(name)  eye.twin()  eye.mood'); },
+  help() { console.log('eye.sleep()  eye.wake()  eye.poke()  eye.spin(dir)  eye.say(text)  eye.iris(text)  eye.ascii()  eye.mode(name)  eye.twin()  eye.dream()  eye.mood'); },
   sleep() { fallAsleep(now()); },
   wake() { wake(now()); },
   poke() { bus.emit('poke', {x: rnd(-.3, .3), y: rnd(-.1, .1), t: now()}); },
@@ -942,7 +960,7 @@ function updateTwin(t, dt) {
 // Transformations. Each lasts a while, or until Escape.
 const MODES = {hal: 1, mordor: 2, sheikah: 3};
 const mode = {id: 0, target: 0, mix: 0, until: 0, lastLine: -99};
-function setMode(name) { mode.target = MODES[name] || 0; mode.until = now() + 20; }
+function setMode(name, secs = 20) { mode.target = MODES[name] || 0; mode.until = now() + secs; }
 for (const name in MODES) CHEATS[name] = () => setMode(mode.target === MODES[name] ? null : name);
 function updateMode(t, dt) {
   if (mode.target && t > mode.until) mode.target = 0;
@@ -970,7 +988,70 @@ Object.assign(window.eye, {
 });
 
 /* =====================================================================
-   14. Render loop
+   14. Dream
+   Left asleep long enough, the eye dissolves into a dream: a flock of
+   boids. Slow movement parts the flock; anything sharper wakes the eye.
+   ===================================================================== */
+const DREAM_AFTER = 40;   // seconds asleep before it starts dreaming
+MODES.dream = 4;          // added after the cheat loop: you can't type your way into a dream
+const boids = [], boidData = new Float32Array(40 * 4);
+const BOID = {speed: reduced ? .18 : .45, sight: .35, apart: .12, flee: .5};
+
+function dreamBounds() {   // the whole screen, in eye units
+  return {x0: -cx / scale, x1: (W - cx) / scale, y0: -cy / scale, y1: (H - cy) / scale};
+}
+function seedBoids() {
+  const b = dreamBounds();
+  boids.length = 0;
+  for (let i = 0; i < 40; i++) {
+    const a = rnd(-.6, .6);   // all roughly heading the same way, so it starts as a flock
+    boids.push({x: rnd(b.x0, b.x1), y: rnd(b.y0, b.y1), vx: Math.cos(a) * BOID.speed, vy: Math.sin(a) * BOID.speed});
+  }
+}
+function startDream() { seedBoids(); setMode('dream', Infinity); }
+
+function updateDream(t, dt) {
+  if (sleep.asleep && t - sleep.since > DREAM_AFTER && !mode.target) startDream();
+  if (mode.id !== MODES.dream) return;
+  const b = dreamBounds(), w = b.x1 - b.x0, h = b.y1 - b.y0;
+  const near = pointer.eye && t - pointer.lastMove < 1.5 ? pointer.eye : null;
+  for (const me of boids) {
+    // the three classic rules: steer apart from close neighbours, along with and towards the rest
+    let ax = 0, ay = 0, cxs = 0, cys = 0, vxs = 0, vys = 0, n = 0;
+    for (const o of boids) {
+      if (o === me) continue;
+      const dx = o.x - me.x, dy = o.y - me.y, d = Math.hypot(dx, dy);
+      if (d > BOID.sight) continue;
+      n++; cxs += dx; cys += dy; vxs += o.vx; vys += o.vy;
+      if (d < BOID.apart) { ax -= dx / (d * d + 1e-3) * .02; ay -= dy / (d * d + 1e-3) * .02; }
+    }
+    if (n) { ax += (cxs / n) * .8 + (vxs / n - me.vx) * 1.2; ay += (cys / n) * .8 + (vys / n - me.vy) * 1.2; }
+    if (near) {   // the pointer is a predator
+      const dx = me.x - near[0], dy = me.y - near[1], d = Math.hypot(dx, dy);
+      if (d < BOID.flee) { const k = (BOID.flee - d) / BOID.flee * 6 / (d + 1e-3); ax += dx * k; ay += dy * k; }
+    }
+    me.vx += ax * dt; me.vy += ay * dt;
+    const sp = Math.hypot(me.vx, me.vy) || 1, target = BOID.speed * (near ? 1.6 : 1);
+    const k = (sp + (target - sp) * Math.min(1, dt * 2)) / sp;   // ease back to cruising speed
+    me.vx *= k; me.vy *= k;
+    // wrap around the screen edges
+    me.x = b.x0 + ((me.x + me.vx * dt - b.x0) % w + w) % w;
+    me.y = b.y0 + ((me.y + me.vy * dt - b.y0) % h + h) % h;
+  }
+}
+function packBoids() {
+  boids.forEach((o, i) => boidData.set([o.x, o.y, o.vx, o.vy], i * 4));
+  return boidData;
+}
+// Waking (a sharp move, a click, a key) ends the dream.
+bus.on('input', () => { if (!sleep.asleep && mode.target === MODES.dream) mode.target = 0; });
+
+Object.assign(window.eye, {
+  dream() { fallAsleep(now()); startDream(); },
+});
+
+/* =====================================================================
+   15. Render loop
    ===================================================================== */
 const BG = [7 / 255, 8 / 255, 11 / 255];
 const c3 = a => a.map(v => v / 255);
@@ -993,6 +1074,7 @@ function frame() {
   update(t, dt);
   updateTwin(t, dt);
   updateMode(t, dt);
+  updateDream(t, dt);
   const open = face(t);
   const seasick = .6 * dizziness(), cross = .35 * smoothstep(.4, 1, mood.annoyance);
   const tinted = a => c3(a.map((v, i) => {   // a little green when dizzy, a little red when annoyed
@@ -1016,6 +1098,7 @@ function frame() {
   gl.uniform1f(P1.u.uWink, winkAmount(t));
   gl.uniform1i(P1.u.uAlt, mode.id);
   gl.uniform1f(P1.u.uAltMix, mode.mix);
+  if (mode.id === MODES.dream) gl.uniform4fv(P1.u['uBoid[0]'], packBoids());
   gl.uniform1f(P1.u.uScale, scale);
   gl.uniform1f(P1.u.uOpen, open);
   gl.uniform1f(P1.u.uPupil, E.pupil);
@@ -1051,7 +1134,7 @@ function frame() {
 }
 
 /* =====================================================================
-   15. Card and keys
+   16. Card and keys
    ===================================================================== */
 function toggleCard(force) {
   const hide = force ?? !card.classList.contains('hidden');
