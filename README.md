@@ -1,0 +1,17 @@
+# HTML Toys
+
+My homepage and a collection of small web experiments. Every page is one self-contained HTML file: no build step, no dependencies. Open it, read it, copy it.
+
+## Contents
+
+| Page | What it is |
+|---|---|
+| [`index.html`](index.html) | The homepage: an ASCII-rendered eye that watches your cursor, with links on a card. |
+| `toys/` | Standalone experiments, one folder each. |
+
+### Homepage controls
+
+- `space`: hide/show the card
+- `c`: cycle colours
+- `[` / `]`: smaller/bigger characters
+- Poke the eye. Circle it. Leave it alone for a while.
