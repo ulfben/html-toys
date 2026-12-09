@@ -1078,10 +1078,11 @@ Object.assign(window.eye, {
 
 /* =====================================================================
    14. Dream
-   Left asleep long enough, the eye dissolves into a dream: a flock of
-   boids. Slow movement parts the flock; anything sharper wakes the eye.
+   On request (the dream command or button, or eye.dream()), the eye falls
+   asleep and dissolves into a dream: a flock of boids. Moving the pointer
+   scatters them; a click, key, tap or hard flick wakes the eye. It never
+   dreams by itself, so an idle eye stays an eye.
    ===================================================================== */
-const DREAM_AFTER = 40;   // seconds asleep before it starts dreaming
 MODES.dream = 4;          // added after the cheat loop: you can't type your way into a dream
 const boids = [], boidData = new Float32Array(40 * 4);
 const BOID = {speed: reduced ? .18 : .45, sight: .35, apart: .12, flee: .5};
@@ -1105,7 +1106,6 @@ function startDream() { seedBoids(); setMode('dream', Infinity); }
 function dreaming() { return mode.target === MODES.dream; }
 
 function updateDream(t, dt) {
-  if (sleep.asleep && t - sleep.since > DREAM_AFTER && !mode.target) startDream();
   if (mode.id !== MODES.dream) return;
   const b = dreamBounds(), w = b.x1 - b.x0, h = b.y1 - b.y0;
   const near = pointer.eye && t - pointer.lastMove < 1.5 ? pointer.eye : null;
