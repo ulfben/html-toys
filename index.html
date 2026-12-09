@@ -1121,9 +1121,13 @@ sayIn.addEventListener('keydown', e => {
 });
 sayIn.addEventListener('blur', resize);   // keyboard gone: the eye moves back
 // A tap on the empty space just under the eye, where the text appears, starts typing.
+// The focus waits for the click: after a touch, the browser sends a pretend mousedown to the
+// canvas, which would take the focus straight back and close the keyboard again.
+let typeOnClick = false;
 bus.on('tap', ({finger, at}) => {
-  if (finger && at && Math.abs(at[0]) < 1.1 && at[1] < -.42 && at[1] > -.95) startTyping();
+  typeOnClick = finger && at && Math.abs(at[0]) < 1.1 && at[1] < -.42 && at[1] > -.95;
 });
+canvas.addEventListener('click', () => { if (typeOnClick) { typeOnClick = false; startTyping(); } });
 
 // While someone is typing, the eye looks at the cursor.
 function readingTarget(t) {
