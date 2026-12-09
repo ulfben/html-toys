@@ -92,7 +92,7 @@ kbd{font:inherit;color:var(--fg)}
   </p>
   <div class="bar">
     <button id="hide"><kbd>space</kbd> hide card</button>
-    <button id="pal"><kbd>c</kbd> color</button>
+    <button id="pal">color</button>
     <span class="touch">hold the dark for more</span>
   </div>
 </aside>
@@ -668,7 +668,9 @@ addEventListener('pointermove', e => {
   }
   const dx = e.clientX - pointer.x, dy = e.clientY - pointer.y, gap = t - pointer.t;
   // after a pause, judge the move as if it took two frames: a small nudge is slow, a big jump is fast
-  pointer.speed = Math.hypot(dx, dy) / (gap > .1 ? 1 / 30 : Math.max(gap, 1e-3));
+  const raw = Math.hypot(dx, dy) / (gap > .1 ? 1 / 30 : Math.max(gap, 1e-3));
+  // smooth over ~80 ms, so one jittery event from a fast mouse doesn't read as a sudden dash
+  pointer.speed = gap > .1 ? raw : pointer.speed + (raw - pointer.speed) * Math.min(1, gap / .08);
   pointer.x = e.clientX; pointer.y = e.clientY; pointer.t = t;
   pointer.eye = toEye(e.clientX, e.clientY); pointer.lastMove = t;
   for (const g of GESTURES) g.sample?.(pointer, t);
@@ -720,7 +722,7 @@ const E = {
   squeezed: false, squeeze: 0, lastGrumble: -99,
 };
 const sleep = {level: 0, asleep: false, since: 0, lastInput: 0, nextZ: 0, zs: [], peek: 0, peekUntil: 0};
-const PEEK_SPEED = 350;   // css px/s: moving slower than this, a sleeping eye only peeks
+const PEEK_SPEED = 900;   // css px/s: moving slower than this, a sleeping eye only peeks
 const DREAM_WAKE_SPEED = 4000;   // while dreaming, only a hard flick (or a click or key) wakes it
 
 function blink(t) { if (t - E.blinkStart > .25) E.blinkStart = t; }
@@ -761,8 +763,9 @@ function updateDizzy(t, dt) {
 }
 
 function chooseTarget(t) {
-  const peeking = sleep.asleep && sleep.peek > .1;
+  const peeking = sleep.asleep && sleep.peek > .1, reading = readingTarget(t);
   if (t - E.poke < .7) E.target = E.pokeDir;
+  else if (reading) E.target = reading;   // follows the text being typed
   else if (peeking && pointer.eye) E.target = gazeFor(pointer.eye);
   else if (sleep.level > 0) E.target = [0, -.1 * sleep.level];
   else if (tracking(t) && mood.annoyance > .6) {   // fed up: pointedly looks away from you
@@ -905,16 +908,20 @@ function face(t) {
    Typed sequences map to actions. Features add their own entries.
    ===================================================================== */
 const CHEATS = {};   // typed sequence -> function
-const KEY_NAMES = {ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Escape: '⎋'};
+const KEY_NAMES = {ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→'};
 let typed = '';
 // On a phone, swipes are arrow keys and taps are dots, so ↑↑↓↓←→←→ then two taps is the Konami code.
 bus.on('swipe', arrow => feedKey(arrow));
 bus.on('tap', () => feedKey('•'));
-function feedKey(key) {
+// Sequences with arrows or taps (the Konami code) fire the moment they're complete.
+// Codes that are plain words fire when the word is finished; see typing in section 12.
+const isSequence = code => /[↑↓←→•]/.test(code);
+function feedKey(key) {   // returns true if a code fired
   const k = KEY_NAMES[key] || (key.length === 1 ? key.toLowerCase() : '');
-  if (!k) return;
+  if (!k) return false;
   typed = (typed + k).slice(-24);
-  for (const code in CHEATS) if (typed.endsWith(code)) { typed = ''; CHEATS[code](); return; }
+  for (const code in CHEATS) if (isSequence(code) && typed.endsWith(code)) { typed = ''; CHEATS[code](); return true; }
+  return false;
 }
 
 // For the curious, and for testing: try eye.help() in the console.
@@ -956,7 +963,7 @@ function drawIrisText(t, open) {
 
 // After sleeping for a while, words surface among the stray characters around the eye.
 const SLEEP_WORDS = ['shh', 'counting frames', '60 sheep per second', 'five more minutes',
-                     'dreaming in ascii', 'vsync', 'do not disturb', 'zz'];
+                     'dreaming in ascii', 'vsync', 'do not disturb', 'zz', 'ulf was here'];
 const sleepWords = [];
 function updateSleepWords(t) {
   if (!sleep.asleep) { sleepWords.length = 0; return; }
@@ -977,11 +984,22 @@ function drawSleepWords(t) {
   for (const w of sleepWords) text.putAt(w.x, w.y, w.str, .45 * Math.min(1, (t - w.born) / 2.5));
 }
 
-// Type "ulf" to draw the eye using only the letters of my name. Type it again to go back.
-const ULF_CHARS = ' ulfbenjamisoULFBENJAMISO';
-let ulfMode = false;
-function setUlf(on) { ulfMode = on; setCharset(on ? ULF_CHARS : DEFAULT_CHARS); }
-CHEATS.ulf = () => { setUlf(!ulfMode); say(ulfMode ? 'u l f' : 'as you were.', {life: 2}); };
+// Now and then the speckles around the eye spell my name for a few seconds.
+// Typing "ulf" calls it up, and puts the name in the iris too.
+const signature = {next: rnd(30, 60), at: null, x: 0, y: 0};
+function showSignature(t) {
+  let a; do a = rnd(0, TAU); while (a > .35 && a < 1.4);   // not where the Zs rise
+  const rr = rnd(1.02, 1.2);
+  Object.assign(signature, {at: t, x: Math.cos(a) * rr / .85, y: Math.sin(a) * rr / 1.55, next: t + rnd(40, 90)});
+}
+function drawSignature(t) {
+  if (t > signature.next && !sleep.asleep && !mode.id) showSignature(t);
+  if (signature.at === null) return;
+  const age = t - signature.at;
+  if (age > 5) { signature.at = null; return; }
+  text.putAt(signature.x, signature.y, 'ulf', .55 * Math.min(1, age / 1.2, (5 - age) / 1.2));
+}
+CHEATS.ulf = () => { showSignature(now()); window.eye.iris('ulf'); };
 
 // Ctrl+C with nothing selected copies the eye itself, as text.
 function asciiSnapshot() {
@@ -1011,9 +1029,79 @@ document.addEventListener('copy', e => {
   say('copied.', {life: 1.8});
 });
 
+// Typing on the page writes the text under the eye, and the eye reads along, with the last
+// word mirrored in its iris. Finishing a word the eye knows (a space, Enter or a short pause)
+// winks the line away and does the thing. On Enter, a few commands work as well ("color red",
+// "say hi", "dream"). Anything else lingers for a few seconds and fades.
+const LINE = {y: -.6, max: 40, linger: 4, fade: 1.5, pause: .6, vanish: .4};
+const LINE_COMMANDS = ['say', 'iris', 'sleep', 'wake', 'dream', 'color', 'colour', 'eye', 'reset', 'twin'];
+const line = {text: '', lastKey: -9, vanishAt: null, checked: true};
+
+const lastWord = s => s.trim().split(' ').pop().toLowerCase();
+function lineClear() { line.text = ''; line.vanishAt = null; line.checked = true; }
+function lineVanish(t) { if (line.text) line.vanishAt = t; line.checked = true; }
+const vanishing = t => line.vanishAt !== null && t - line.vanishAt < LINE.vanish;
+// Being typed or still on show; not winking out or faded.
+const lineLive = t => !!line.text && line.vanishAt === null && t - line.lastKey < LINE.linger + LINE.fade;
+
+function tryCode(t) {   // fire the last word if it is a code the eye knows
+  const w = lastWord(line.text);
+  line.checked = true;
+  if (!CHEATS[w] || isSequence(w)) return false;
+  lineVanish(t); CHEATS[w]();
+  return true;
+}
+function runLine(t) {   // Enter: a few terminal commands work from the page too
+  const [cmd = '', ...rest] = line.text.trim().split(' ');
+  const name = cmd.toLowerCase();
+  if (!LINE_COMMANDS.includes(name)) return;
+  lineVanish(t);
+  COMMANDS[name](rest.join(' ').trim());
+}
+function lineKey(key, t) {
+  if (line.vanishAt !== null || t - line.lastKey > LINE.linger + LINE.fade) lineClear();   // start afresh
+  if (key === 'Backspace') line.text = line.text.slice(0, -1);
+  else if (key === 'Enter') { if (line.text && !tryCode(t)) runLine(t); }
+  else {
+    if (key === ' ' && !line.checked && tryCode(t)) return;   // the word was a code: don't type the space
+    const c = key.charCodeAt(0);
+    line.text = (line.text + (c >= 32 && c < 127 ? key : '?')).slice(-LINE.max);
+    line.checked = key === ' ';
+    const w = lastWord(line.text);   // the eye's reflection of what it's reading
+    if (w) { irisPhrase = [...w].reverse().join('').slice(0, 8); irisPinnedUntil = t + 1.5; }
+  }
+  line.lastKey = t;
+}
+function updateLine(t) {
+  if (line.text && !line.checked && t - line.lastKey > LINE.pause) tryCode(t);
+}
+function drawLine(t) {
+  if (!line.text) return;
+  if (line.vanishAt !== null && !vanishing(t)) { lineClear(); return; }
+  const idle = t - line.lastKey;
+  const alpha = clamp01(1 - (idle - LINE.linger) / LINE.fade);
+  if (alpha <= 0) { lineClear(); return; }
+  const cursor = idle < 1.2 && line.vanishAt === null && t * 2.5 % 1 < .6;
+  let s = line.text + (cursor ? '_' : ' ');   // same length either way, so the text doesn't jump
+  if (line.vanishAt !== null) {   // wink out, letter by letter
+    const v = (t - line.vanishAt) / LINE.vanish;
+    s = [...s].map((ch, i) => (i * .618 + .3) % 1 < v ? ' ' : ch).join('');
+  }
+  text.putAt(0, LINE.y, s, alpha * .95);
+}
+// While someone is typing, the eye looks at the cursor.
+function readingTarget(t) {
+  if (!line.text || line.vanishAt !== null || t - line.lastKey > 1.5) return null;
+  const n = line.text.length + 1, x = (line.text.length - (n >> 1) + .5) * cw / scale;
+  return gazeFor([x, LINE.y]);
+}
+
 function drawMessages(t, open) {
   updateSleepWords(t);
   drawSleepWords(t);
+  drawSignature(t);
+  updateLine(t);
+  drawLine(t);
   drawIrisText(t, open);
 }
 
@@ -1027,11 +1115,10 @@ Object.assign(window.eye, {
    Typed words change the eye. Transformations are alternative scenes in
    the shader; the grid dissolves into them and back.
    ===================================================================== */
-// "hello": a wink. "boo": a fright.
+// "hello": a wink.
 let winkStart = -9;
 const winkAmount = t => { const e = (t - winkStart) / .7; return e > 0 && e < 1 ? Math.sin(Math.PI * e) : 0; };
 CHEATS.hello = () => { winkStart = now(); say('hi.', {life: 1.6}); };
-CHEATS.boo = () => bus.emit('shaken', now());
 
 // The Konami code opens a second, smaller eye beside the first.
 const twin = {on: false, appear: 0, gaze: [0, 0], pos: [1.3, .3], size: .36};
@@ -1074,7 +1161,7 @@ function halRefuses(t) {
 }
 bus.on('poke', ({t}) => halRefuses(t));
 bus.on('hold', t => halRefuses(t));
-CHEATS['⎋'] = () => { if (!halRefuses(now())) mode.target = 0; };   // Escape: leave a transformation
+function escapeMode(t) { if (!halRefuses(t)) mode.target = 0; }   // Escape leaves a transformation (HAL objects)
 
 Object.assign(window.eye, {
   mode(name) { setMode(name); },
@@ -1150,10 +1237,9 @@ Object.assign(window.eye, {
   dream() { fallAsleep(now()); startDream(); },
 });
 
-// "eye" puts everything back: no transformation, one eye, normal letters and colour, calm.
+// "eye" puts everything back: no transformation, one eye, normal colour, calm.
 CHEATS.eye = () => {
   mode.target = 0; twin.on = false;
-  if (ulfMode) setUlf(false);
   setPal(0);
   wake(now());
   for (const k in mood) mood[k] = 0;
@@ -1266,13 +1352,13 @@ function openTerminal(open = term.classList.contains('closed'), {focus = true} =
   if (open) {
     if (!termOut.childElementCount) print("the eye is listening. type 'help', or tap a button.");
     if (focus) termIn.focus();
-  } else termIn.blur();
+  } else if (term.contains(document.activeElement)) document.activeElement.blur();   // hand the keys back to the page
 }
 const isOpen = () => !term.classList.contains('closed');
 
 const COLOR_NAMES = {white: 0, grey: 0, gray: 0, red: 1, blue: 2, green: 3, amber: 4, orange: 4};
 const FILES = {
-  'about.txt': 'Ulf Benjaminsson. Open source developer & teacher.\nThis page is one HTML file. View source; it is meant to be read.',
+  'about.txt': 'Ulf Benjaminsson. Open source developer, and program coordinator for the\nGame Programming minor at Uppsala University, Sweden.\nThis page is one HTML file. View source; it is meant to be read.',
   'links.txt': ['github.com/ulfben', 'profiles.wordpress.org/ulfben', 'printables.com/@ulfben', '500px.com/p/ulfben'].join('\n'),
 };
 const COMMANDS = {
@@ -1306,7 +1392,7 @@ COMMANDS.twin = () => { window.eye.twin(); };
 
 // Buttons for those without a keyboard. Most close the menu so the eye can be seen;
 // colour stays open so you can flick through.
-const CHIPS = ['hello', 'boo', 'sleep', 'dream', 'twin', 'color', 'ulf', 'hal', 'mordor', 'sheikah', 'eye', 'close'];
+const CHIPS = ['hello', 'sleep', 'dream', 'twin', 'color', 'ulf', 'hal', 'mordor', 'sheikah', 'eye', 'close'];
 const KEEP_OPEN = ['color'];
 const termChips = document.getElementById('term-chips');
 for (const name of CHIPS) {
@@ -1339,8 +1425,9 @@ function run(line) {
 function terminalKey(e) {
   const toggle = e.key === '~' || e.key === '§' || e.key === '`' || e.code === 'Backquote';
   if (e.target !== termIn) {
-    if (!toggle || (e.target.closest && e.target.closest('a, button'))) return false;
-    e.preventDefault(); openTerminal(true); return true;
+    if (toggle) { e.preventDefault(); openTerminal(true); return true; }   // from anywhere; refocuses if already open
+    if (e.key === 'Escape' && isOpen()) { openTerminal(false); return true; }
+    return false;
   }
   if (toggle || e.key === 'Escape') { e.preventDefault(); openTerminal(false); }
   else if (e.key === 'Enter') { run(termIn.value); termIn.value = ''; }
@@ -1367,13 +1454,20 @@ addEventListener('keydown', e => {
   bus.emit('input', {t: now(), kind: 'key'});
   if (terminalKey(e)) return;
   if (e.ctrlKey || e.metaKey || e.altKey) return;   // leave Ctrl+C and friends to the browser
-  feedKey(e.key);
-  if (e.target.closest && e.target.closest('a')) return;
-  if (e.key === ' ') { e.preventDefault(); toggleCard(); }
-  else if (e.key === 'Escape') toggleCard(false);
-  else if (e.key === 'c' || e.key === 'C') setPal(pal + 1);
-  else if (e.key === '[') { zoomIdx = Math.max(0, zoomIdx - 1); resize(); }
-  else if (e.key === ']') { zoomIdx = Math.min(ZOOMS.length - 1, zoomIdx + 1); resize(); }
+  const t = now();
+  if (feedKey(e.key)) { lineVanish(t); return; }
+  const onControl = e.target.closest && e.target.closest('a, button');
+  if (onControl && (e.key === 'Enter' || e.key === ' ')) return;   // let links and buttons work
+  // space, [ and ] are shortcuts until you start typing; after that they're just characters
+  const shortcut = !lineLive(t);
+  if (e.key === 'Escape') { if (lineLive(t)) lineClear(); else { escapeMode(t); toggleCard(false); } }
+  else if (shortcut && e.key === ' ') { e.preventDefault(); toggleCard(); }
+  else if (shortcut && e.key === '[') { zoomIdx = Math.max(0, zoomIdx - 1); resize(); }
+  else if (shortcut && e.key === ']') { zoomIdx = Math.min(ZOOMS.length - 1, zoomIdx + 1); resize(); }
+  else if (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Enter') {
+    e.preventDefault();
+    lineKey(e.key, t);
+  }
 });
 
 /* =====================================================================

@@ -12,6 +12,6 @@ My homepage and a collection of small web experiments. Every page is one self-co
 ### Homepage controls
 
 - `space`: hide/show the card
-- `c`: cycle colours
 - `[` / `]`: smaller/bigger characters
 - Poke the eye. Circle it. Leave it alone for a while.
+- Type anything: it appears under the eye, and the eye reads along.
