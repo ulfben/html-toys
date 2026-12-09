@@ -30,6 +30,7 @@ Ulf's homepage (ulfbenjaminsson.com) plus a collection of small single-file web 
   - **Text layer**: `text.put()` / `text.putAt()` draw real letters in the grid; it is cleared every frame (immediate mode), so features write each frame what they want shown. `say()` makes a fading caption.
   - **Cheat codes**: add an entry to `CHEATS` (`'typed sequence': () => ...`; arrows are `↑ ↓ ← →`).
   - **Console API**: `window.eye` (`eye.help()`), for curious visitors and for testing without waiting.
+  - **Terminal** (section 16): `~` or `§` opens it. Add a command to `COMMANDS` (`name: arg => 'output'`); any `CHEATS` word also works as a command.
   - **Transformations** (section 13): alternative scenes in `FS_SCENE` (`hal()`, `mordor()`, `sheikah()`), picked by `uAlt` and dissolved in per cell by `uAltMix`. Add one by writing a scene function, a branch in `main()` and an entry in `MODES`. The dream (section 14) is one too: boids simulated in JS and passed in as `uBoid[]`.
   - **Messages** (section 12): iris phrases, words that surface while asleep, the `ulf` charset, and Ctrl+C copying the eye as text (`asciiSnapshot()` reads back the scene texture).
 - The source comment at the top of `index.html` (the ASCII eye and "things to try" hints) is also printed to the console. Keep the hints in sync when adding easter eggs.
