@@ -52,6 +52,16 @@ button:hover,button:focus-visible{color:var(--fg);outline:none}
 kbd{font:inherit;color:var(--fg)}
 #show{position:fixed;left:16px;bottom:14px;font-size:12px;color:var(--dim);opacity:0;pointer-events:none;transition:opacity .35s}
 #show.on{opacity:.8;pointer-events:auto}
+/* the ~ terminal drops down from the top */
+.term{position:fixed;left:0;right:0;top:0;max-height:45vh;display:flex;flex-direction:column;
+  padding:12px clamp(16px,4vw,48px);background:rgba(7,8,11,.9);border-bottom:1px solid rgba(255,255,255,.1);
+  backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);transition:transform .25s;font-size:14px}
+.term.closed{transform:translateY(-105%);pointer-events:none}
+#term-out{overflow-y:auto;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.2) transparent;white-space:pre-wrap;color:var(--dim);margin:0;font:inherit}
+#term-out .cmd{color:var(--fg)}
+.term label{display:flex;gap:.6ch;color:var(--acc)}
+#term-in{flex:1;font:inherit;color:var(--fg);background:none;border:0;outline:none;padding:0}
+@media (prefers-reduced-motion:reduce){.term{transition:none}}
 </style>
 </head>
 <body>
@@ -76,6 +86,10 @@ kbd{font:inherit;color:var(--fg)}
   </div>
 </aside>
 <button id="show"><kbd>space</kbd> show card</button>
+<div class="term closed" id="term" role="dialog" aria-label="Terminal">
+  <pre id="term-out" aria-live="polite"></pre>
+  <label>&gt;<input id="term-in" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Command"></label>
+</div>
 
 <script>
 // Contact link: assembled at runtime so the address never appears in the HTML source.
@@ -830,7 +844,7 @@ function feedKey(key) {
 
 // For the curious, and for testing: try eye.help() in the console.
 window.eye = {
-  help() { console.log('eye.sleep()  eye.wake()  eye.poke()  eye.spin(dir)  eye.say(text)  eye.iris(text)  eye.ascii()  eye.mode(name)  eye.twin()  eye.dream()  eye.mood'); },
+  help() { console.log('eye.sleep()  eye.wake()  eye.poke()  eye.spin(dir)  eye.say(text)  eye.iris(text)  eye.ascii()  eye.mode(name)  eye.twin()  eye.dream()  eye.mood'); console.log('...or press ~ for a terminal.'); },
   sleep() { fallAsleep(now()); },
   wake() { wake(now()); },
   poke() { bus.emit('poke', {x: rnd(-.3, .3), y: rnd(-.1, .1), t: now()}); },
@@ -1134,7 +1148,86 @@ function frame() {
 }
 
 /* =====================================================================
-   16. Card and keys
+   16. Terminal
+   ~ (or the key left of 1) drops down a small terminal. Commands live in
+   a table; any word the eye knows as a cheat code works here too.
+   ===================================================================== */
+const term = document.getElementById('term'), termOut = document.getElementById('term-out'),
+      termIn = document.getElementById('term-in');
+const cmdHistory = [];
+let cmdAt = 0;
+
+function print(str, cls) {
+  const line = document.createElement('div');
+  line.textContent = str;
+  if (cls) line.className = cls;
+  termOut.append(line);
+  termOut.scrollTop = termOut.scrollHeight;
+}
+function openTerminal(open = term.classList.contains('closed')) {
+  term.classList.toggle('closed', !open);
+  if (open) {
+    if (!termOut.childElementCount) print("the eye is listening. type 'help'.");
+    termIn.focus();
+  } else termIn.blur();
+}
+
+const FILES = {
+  'about.txt': 'Ulf Benjaminsson. Open source developer & teacher.\nThis page is one HTML file. View source; it is meant to be read.',
+  'links.txt': ['github.com/ulfben', 'profiles.wordpress.org/ulfben', 'printables.com/@ulfben', '500px.com/p/ulfben'].join('\n'),
+};
+const COMMANDS = {
+  help: () => 'help  ls  cat <file>  whoami  say <text>  iris <text>  sleep  wake  dream  colour  ascii  mood  clear  exit\n...and any word the eye knows.',
+  ls: arg => arg === 'secrets' ? 'nice try.' : Object.keys(FILES).join('  ') + '  secrets/',
+  cat: arg => FILES[arg] ?? (arg === 'secrets' || arg === 'secrets/' ? 'cat: secrets: Is a directory' : `cat: ${arg || '?'}: No such file`),
+  whoami: () => 'a visitor. it knows.',
+  say: arg => { window.eye.say(arg || '...'); },
+  iris: arg => { window.eye.iris(arg || undefined); },
+  sleep: () => { window.eye.sleep(); },
+  wake: () => { window.eye.wake(); },
+  dream: () => { window.eye.dream(); return 'sweet dreams. move the mouse slowly.'; },
+  colour: () => { setPal(pal + 1); },
+  ascii: () => asciiSnapshot(),
+  mood: () => Object.entries(window.eye.mood).map(([k, v]) => `${k}: ${typeof v === 'number' ? v.toFixed(2) : v}`).join('\n'),
+  clear: () => { termOut.textContent = ''; },
+  exit: () => { openTerminal(false); },
+  sudo: () => 'the eye does not take orders.',
+  rm: () => 'the eye blinks. nothing happens.',
+};
+COMMANDS.color = COMMANDS.colour;
+COMMANDS.quit = COMMANDS.exit;
+
+function run(line) {
+  const [cmd = '', ...rest] = line.trim().split(/\s+/), arg = rest.join(' ');
+  if (!cmd) return;
+  cmdHistory.push(line); cmdAt = cmdHistory.length;
+  print('> ' + line, 'cmd');
+  const name = cmd.toLowerCase();
+  const out = COMMANDS[name] ? COMMANDS[name](arg)
+            : CHEATS[name] ? (CHEATS[name](), 'ok.')
+            : `${cmd}: command not found`;
+  if (out) print(out);
+}
+
+// Called first by the keydown handler; returns true when the terminal took the key.
+function terminalKey(e) {
+  const toggle = e.key === '~' || e.key === '§' || e.key === '`' || e.code === 'Backquote';
+  if (e.target !== termIn) {
+    if (!toggle || (e.target.closest && e.target.closest('a, button'))) return false;
+    e.preventDefault(); openTerminal(true); return true;
+  }
+  if (toggle || e.key === 'Escape') { e.preventDefault(); openTerminal(false); }
+  else if (e.key === 'Enter') { run(termIn.value); termIn.value = ''; }
+  else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+    e.preventDefault();
+    cmdAt = Math.max(0, Math.min(cmdHistory.length, cmdAt + (e.key === 'ArrowUp' ? -1 : 1)));
+    termIn.value = cmdHistory[cmdAt] ?? '';
+  }
+  return true;   // typing in the terminal never toggles the card or feeds the cheat buffer
+}
+
+/* =====================================================================
+   17. Card and keys
    ===================================================================== */
 function toggleCard(force) {
   const hide = force ?? !card.classList.contains('hidden');
@@ -1146,6 +1239,7 @@ showBtn.onclick = () => toggleCard(false);
 document.getElementById('pal').onclick = () => setPal(pal + 1);
 addEventListener('keydown', e => {
   bus.emit('input', {t: now(), kind: 'key'});
+  if (terminalKey(e)) return;
   feedKey(e.key);
   if (e.target.closest && e.target.closest('a')) return;
   if (e.key === ' ') { e.preventDefault(); toggleCard(); }
