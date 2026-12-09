@@ -30,7 +30,8 @@
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);
   font:15px/1.5 ui-monospace,SFMono-Regular,Consolas,Menlo,monospace;overflow:hidden}
-canvas{position:fixed;inset:0;width:100%;height:100%;display:block;cursor:crosshair;touch-action:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;cursor:crosshair;touch-action:none;
+  -webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 .card{position:fixed;left:clamp(16px,4vw,48px);bottom:clamp(16px,4vh,48px);
   width:min(360px,calc(100vw - 32px));padding:22px 24px 16px;
   background:rgba(9,10,14,.74);border:1px solid rgba(255,255,255,.08);border-radius:10px;
@@ -61,6 +62,15 @@ kbd{font:inherit;color:var(--fg)}
 #term-out .cmd{color:var(--fg)}
 .term label{display:flex;gap:.6ch;color:var(--acc)}
 #term-in{flex:1;font:inherit;color:var(--fg);background:none;border:0;outline:none;padding:0}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.chips button{border:1px solid rgba(255,255,255,.15);border-radius:6px;padding:3px 10px;color:var(--dim)}
+.chips button:hover,.chips button:focus-visible{color:var(--fg);border-color:rgba(255,255,255,.35)}
+.touch{display:none}
+@media (hover:none) and (pointer:coarse){
+  .chips button{padding:8px 12px}
+  .touch{display:inline}
+  .bar kbd{display:none}
+}
 @media (prefers-reduced-motion:reduce){.term{transition:none}}
 </style>
 </head>
@@ -82,12 +92,14 @@ kbd{font:inherit;color:var(--fg)}
   </p>
   <div class="bar">
     <button id="hide"><kbd>space</kbd> hide card</button>
-    <button id="pal"><kbd>c</kbd> colour</button>
+    <button id="pal"><kbd>c</kbd> color</button>
+    <span class="touch">hold the dark for more</span>
   </div>
 </aside>
 <button id="show"><kbd>space</kbd> show card</button>
 <div class="term closed" id="term" role="dialog" aria-label="Terminal">
   <pre id="term-out" aria-live="polite"></pre>
+  <div class="chips" id="term-chips" aria-label="Things to try"></div>
   <label>&gt;<input id="term-in" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Command"></label>
 </div>
 
@@ -617,7 +629,29 @@ const holding = {
   },
 };
 
-const GESTURES = [circling, creeping, shaking, holding];
+// Touch gestures (they work with a mouse too): a quick flick is a swipe, a quick touch is a tap,
+// and pressing and holding the background (not the eye; that squeezes it) is a long press.
+const touch = {
+  down: false, x: 0, y: 0, t: 0, inEye: false, moved: false, longFired: false,
+  start(e, t, inEye) { Object.assign(this, {down: true, x: e.clientX, y: e.clientY, t, inEye, moved: false, longFired: false}); },
+  sample(p) { if (this.down && Math.hypot(p.x - this.x, p.y - this.y) > 12) this.moved = true; },
+  end(e, t) {
+    if (!this.down) return;
+    this.down = false;
+    if (this.longFired || t - this.t > .5) return;
+    const dx = e.clientX - this.x, dy = e.clientY - this.y, d = Math.hypot(dx, dy);
+    if (d > 40) bus.emit('swipe', Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? '→' : '←') : (dy > 0 ? '↓' : '↑'));
+    else if (d < 12) bus.emit('tap', {t, finger: e.pointerType === 'touch'});
+  },
+  tick(dt, t) {
+    if (this.down && !this.moved && !this.inEye && !this.longFired && t - this.t > .6) {
+      this.longFired = true;
+      bus.emit('longpress', t);
+    }
+  },
+};
+
+const GESTURES = [circling, creeping, shaking, holding, touch];
 
 // 'input' tells behaviour that someone is there: kind is 'move', 'press' or 'key'.
 addEventListener('pointermove', e => {
@@ -644,13 +678,17 @@ document.addEventListener('pointerout', e => { if (!e.relatedTarget) { pointer.a
 addEventListener('blur', () => { pointer.away = true; });
 canvas.addEventListener('pointerdown', e => {
   const t = now();
+  // a finger lands somewhere new: measure the next move from here, not from where the last touch ended
+  Object.assign(pointer, {x: e.clientX, y: e.clientY, t, away: false, travel: 0});
   pointer.eye = toEye(e.clientX, e.clientY); pointer.lastMove = t;
-  bus.emit('input', {t, kind: 'press'});
-  const [x, y] = pointer.eye;
-  if (x * x + (y / .5) ** 2 < 1) { bus.emit('poke', {x, y, t}); holding.start(t); }
+  bus.emit('input', {t, kind: 'press', finger: e.pointerType === 'touch'});
+  const [x, y] = pointer.eye, inEye = x * x + (y / .5) ** 2 < 1;
+  touch.start(e, t, inEye);
+  if (inEye) { bus.emit('poke', {x, y, t}); holding.start(t); }
 });
-addEventListener('pointerup', () => holding.stop());
-addEventListener('pointercancel', () => holding.stop());
+addEventListener('pointerup', e => { holding.stop(); touch.end(e, now()); });
+addEventListener('pointercancel', () => { holding.stop(); touch.down = false; });
+canvas.addEventListener('contextmenu', e => e.preventDefault());   // a long press is ours
 
 /* =====================================================================
    8. Mood
@@ -779,8 +817,9 @@ function updateBlinkAndPupil(t, dt) {
 /* =====================================================================
    10. Behaviour: how events change the eye
    ===================================================================== */
-bus.on('input', ({t, kind, speed}) => {
+bus.on('input', ({t, kind, speed, finger}) => {
   // a sleeping eye only peeks at slow, careful movement; anything else wakes it
+  if (sleep.asleep && dreaming() && kind === 'press' && finger) return;   // fingers play with the flock; a tap wakes (section 14)
   if (sleep.asleep && kind === 'move' && dreaming()) { if (speed < DREAM_WAKE_SPEED) return; }   // play with the flock
   else if (sleep.asleep && kind === 'move' && speed < PEEK_SPEED) { sleep.peekUntil = t + 1.6; return; }
   wake(t);
@@ -863,6 +902,9 @@ function face(t) {
 const CHEATS = {};   // typed sequence -> function
 const KEY_NAMES = {ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Escape: '⎋'};
 let typed = '';
+// On a phone, swipes are arrow keys and taps are dots, so ↑↑↓↓←→←→ then two taps is the Konami code.
+bus.on('swipe', arrow => feedKey(arrow));
+bus.on('tap', () => feedKey('•'));
 function feedKey(key) {
   const k = KEY_NAMES[key] || (key.length === 1 ? key.toLowerCase() : '');
   if (!k) return;
@@ -989,6 +1031,7 @@ CHEATS.boo = () => bus.emit('shaken', now());
 // The Konami code opens a second, smaller eye beside the first.
 const twin = {on: false, appear: 0, gaze: [0, 0], pos: [1.3, .3], size: .36};
 CHEATS['↑↑↓↓←→←→ba'] = () => { twin.on = !twin.on; };
+CHEATS['↑↑↓↓←→←→••'] = CHEATS['↑↑↓↓←→←→ba'];   // the touch version
 function updateTwin(t, dt) {
   twin.appear = approach(twin.appear, twin.on ? 1 : 0, twin.on ? 1.2 : 4, dt);
   const roomX = W / 2 / scale - .45;                         // beside the big eye, or above it on narrow screens
@@ -1035,10 +1078,11 @@ Object.assign(window.eye, {
 
 /* =====================================================================
    14. Dream
-   Left asleep long enough, the eye dissolves into a dream: a flock of
-   boids. Slow movement parts the flock; anything sharper wakes the eye.
+   On request (the dream command or button, or eye.dream()), the eye falls
+   asleep and dissolves into a dream: a flock of boids. Moving the pointer
+   scatters them; a click, key, tap or hard flick wakes the eye. It never
+   dreams by itself, so an idle eye stays an eye.
    ===================================================================== */
-const DREAM_AFTER = 40;   // seconds asleep before it starts dreaming
 MODES.dream = 4;          // added after the cheat loop: you can't type your way into a dream
 const boids = [], boidData = new Float32Array(40 * 4);
 const BOID = {speed: reduced ? .18 : .45, sight: .35, apart: .12, flee: .5};
@@ -1062,7 +1106,6 @@ function startDream() { seedBoids(); setMode('dream', Infinity); }
 function dreaming() { return mode.target === MODES.dream; }
 
 function updateDream(t, dt) {
-  if (sleep.asleep && t - sleep.since > DREAM_AFTER && !mode.target) startDream();
   if (mode.id !== MODES.dream) return;
   const b = dreamBounds(), w = b.x1 - b.x0, h = b.y1 - b.y0;
   const near = pointer.eye && t - pointer.lastMove < 1.5 ? pointer.eye : null;
@@ -1094,7 +1137,8 @@ function packBoids() {
   boids.forEach((o, i) => boidData.set([o.x, o.y, o.vx, o.vy], i * 4));
   return boidData;
 }
-// Waking (a hard flick, a click, a key) ends the dream.
+bus.on('tap', ({t, finger}) => { if (finger && dreaming()) bus.emit('input', {t, kind: 'tap'}); });   // a tap wakes a phone dreamer
+// Waking (a hard flick, a click, a key, a tap) ends the dream.
 bus.on('input', () => { if (!sleep.asleep && mode.target === MODES.dream) mode.target = 0; });
 
 Object.assign(window.eye, {
@@ -1211,13 +1255,15 @@ function print(str, cls) {
   termOut.append(line);
   termOut.scrollTop = termOut.scrollHeight;
 }
-function openTerminal(open = term.classList.contains('closed')) {
+// focus: false opens it as a menu, without pulling up a phone's on-screen keyboard.
+function openTerminal(open = term.classList.contains('closed'), {focus = true} = {}) {
   term.classList.toggle('closed', !open);
   if (open) {
-    if (!termOut.childElementCount) print("the eye is listening. type 'help'.");
-    termIn.focus();
+    if (!termOut.childElementCount) print("the eye is listening. type 'help', or tap a button.");
+    if (focus) termIn.focus();
   } else termIn.blur();
 }
+const isOpen = () => !term.classList.contains('closed');
 
 const COLOR_NAMES = {white: 0, grey: 0, gray: 0, red: 1, blue: 2, green: 3, amber: 4, orange: 4};
 const FILES = {
@@ -1251,6 +1297,26 @@ const COMMANDS = {
 COMMANDS.colour = COMMANDS.color;   // either spelling
 COMMANDS.reset = COMMANDS.eye;
 COMMANDS.quit = COMMANDS.exit;
+COMMANDS.twin = () => { window.eye.twin(); };
+
+// Buttons for those without a keyboard. Most close the menu so the eye can be seen;
+// colour stays open so you can flick through.
+const CHIPS = ['hello', 'boo', 'sleep', 'dream', 'twin', 'color', 'ulf', 'hal', 'mordor', 'sheikah', 'eye', 'close'];
+const KEEP_OPEN = ['color'];
+const termChips = document.getElementById('term-chips');
+for (const name of CHIPS) {
+  const b = document.createElement('button');
+  b.textContent = name;
+  b.onclick = () => {
+    if (name === 'close') { openTerminal(false); return; }
+    run(name);
+    if (!KEEP_OPEN.includes(name)) openTerminal(false);
+  };
+  termChips.append(b);
+}
+bus.on('longpress', () => openTerminal(true, {focus: false}));
+// On a phone, touching the eye again closes the menu.
+canvas.addEventListener('pointerdown', e => { if (e.pointerType === 'touch' && isOpen()) openTerminal(false); });
 
 function run(line) {
   const [cmd = '', ...rest] = line.trim().split(/\s+/), arg = rest.join(' ');

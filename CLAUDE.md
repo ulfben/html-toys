@@ -25,6 +25,7 @@ Ulf's homepage (ulfbenjaminsson.com) plus a collection of small single-file web 
 - The main script is split into numbered sections (setup, atlas, shaders, GL, text layer, coordinates, events and gestures, mood, body, behaviour, cheats and console API, render loop, card). Keep new code in the section it belongs to.
 - How features plug in, so the code stays flat instead of growing `if` chains:
   - **Gestures** are small objects in `GESTURES` with `sample(pointer)` / `tick(dt)`; they only `bus.emit()` named events (`circled`, `poke`, `input`, ...).
+  - **Touch**: the `touch` gesture emits `swipe` (an arrow), `tap` and `longpress`. Swipes and taps feed the cheat buffer as `↑↓←→` and `•`, so codes work on phones; a long press on the background opens the terminal as a button menu (`CHIPS`) without focusing the input.
   - **Behaviour** subscribes with `bus.on()` and changes `mood` (feelings 0..1 that fade on their own, see `MOOD_FADE`) or the eye's body state `E`.
   - **`face()`** turns moods into the lid opening; the pupil and gaze read moods too.
   - **Text layer**: `text.put()` / `text.putAt()` draw real letters in the grid; it is cleared every frame (immediate mode), so features write each frame what they want shown. `say()` makes a fading caption.
