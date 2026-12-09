@@ -1217,7 +1217,12 @@ Object.assign(window.eye, {
    ===================================================================== */
 MODES.dream = 4;          // added after the cheat loop: you can't type your way into a dream
 const boids = [], boidData = new Float32Array(40 * 4);
-const BOID = {speed: reduced ? .18 : .45, sight: .35, apart: .12, flee: .5};
+const BOID = {
+  speed: reduced ? .18 : .45, sight: .4, flee: .5,
+  apart: .2, push: 2.5,        // personal space, and how hard they keep it
+  gather: .4, align: .8,       // pull towards neighbours, and towards their heading
+  wander: 1.5,                 // each boid's own drifting whim, so they don't fly in lockstep
+};
 
 function dreamBounds() {   // the whole screen, in eye units
   return {x0: -cx / scale, x1: (W - cx) / scale, y0: -cy / scale, y1: (H - cy) / scale};
@@ -1230,7 +1235,7 @@ function seedBoids() {
     const fx = rnd(b.x0 * .7, b.x1 * .7), fy = rnd(b.y0 * .7, b.y1 * .7);
     for (let i = 0; i < 8; i++) {
       const a = heading + rnd(-.4, .4);
-      boids.push({x: fx + rnd(-.3, .3), y: fy + rnd(-.2, .2), vx: Math.cos(a) * BOID.speed, vy: Math.sin(a) * BOID.speed});
+      boids.push({x: fx + rnd(-.3, .3), y: fy + rnd(-.2, .2), vx: Math.cos(a) * BOID.speed, vy: Math.sin(a) * BOID.speed, turn: 0});
     }
   }
 }
@@ -1249,9 +1254,18 @@ function updateDream(t, dt) {
       const dx = o.x - me.x, dy = o.y - me.y, d = Math.hypot(dx, dy);
       if (d > BOID.sight) continue;
       n++; cxs += dx; cys += dy; vxs += o.vx; vys += o.vy;
-      if (d < BOID.apart) { ax -= dx / (d * d + 1e-3) * .02; ay -= dy / (d * d + 1e-3) * .02; }
+      if (d < BOID.apart) {   // pushes harder the closer they get, fading to nothing at arm's length
+        const k = (BOID.apart - d) / BOID.apart * BOID.push / (d + 1e-3);
+        ax -= dx * k; ay -= dy * k;
+      }
     }
-    if (n) { ax += (cxs / n) * .8 + (vxs / n - me.vx) * 1.2; ay += (cys / n) * .8 + (vys / n - me.vy) * 1.2; }
+    if (n) {
+      ax += cxs / n * BOID.gather + (vxs / n - me.vx) * BOID.align;
+      ay += cys / n * BOID.gather + (vys / n - me.vy) * BOID.align;
+    }
+    // random walk: a turning rate that drifts and relaxes back to straight, applied sideways
+    me.turn += rnd(-1, 1) * BOID.wander * Math.sqrt(dt) - me.turn * 1.5 * dt;   // sqrt(dt): same wobble at any frame rate
+    ax -= me.vy * me.turn; ay += me.vx * me.turn;
     if (near) {   // the pointer is a predator
       const dx = me.x - near[0], dy = me.y - near[1], d = Math.hypot(dx, dy);
       if (d < BOID.flee) { const k = (BOID.flee - d) / BOID.flee * 6 / (d + 1e-3); ax += dx * k; ay += dy * k; }
