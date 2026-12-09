@@ -321,8 +321,8 @@ vec4 dream(vec2 p, vec2 cell){
     if (dot(d, d) > .25 || sp < 1e-4) continue;          // cheap reject: farther than 0.5
     vec2 f = v/sp;
     float along = dot(d, f), side = abs(f.x*d.y - f.y*d.x);
-    if (along < .1 && along > -.08 && side < .07*(.1 - along)/.18) b = max(b, .55 + .35*smoothstep(-.08, .1, along));   // the arrowhead, brightest at the tip
-    else if (along < 0. && along > -.45 && side < .018) b = max(b, .35*(1. + along/.45));   // its wake
+    if (along < .1 && along > -.08 && side < .07*(.1 - along)/.18) b = max(b, .7 + .3*smoothstep(-.08, .1, along));    // the arrowhead, brightest at the tip
+    else if (along < 0. && along > -.45 && side < .018) b = max(b, .45*(1. + along/.45));   // its wake
   }
   return vec4(uTint, b);
 }
@@ -524,9 +524,27 @@ const PAL = [
 ];
 const SICK = [150, 235, 120], ANGRY = [255, 110, 90];
 let pal = 0;
+let colors = PAL[0];   // what is drawn: one of PAL, or a custom colour
 function setPal(i) {
   pal = ((i % PAL.length) + PAL.length) % PAL.length;
-  document.documentElement.style.setProperty('--acc', `rgb(${PAL[pal].tint.join(',')})`);
+  setColors(PAL[pal]);
+}
+function setColors(c) {
+  colors = c;
+  document.documentElement.style.setProperty('--acc', `rgb(${c.tint.join(',')})`);
+}
+// A custom colour from hex (rrggbb, rgb, with or without #). Very dark colours are lifted
+// so the eye stays visible, and the iris gets a deeper shade of the same colour.
+function setHexColor(hex) {
+  const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex);
+  if (!m) return false;
+  const h = m[1].length === 3 ? [...m[1]].map(d => d + d).join('') : m[1];
+  let rgb = [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16));
+  const max = Math.max(...rgb);
+  if (max === 0) rgb = [110, 110, 110];                                  // black would be invisible
+  else if (max < 110) rgb = rgb.map(v => Math.round(v * 110 / max));     // too dark: brighten, keep the hue
+  setColors({tint: rgb, iris: rgb.map(v => Math.round(v * .75))});
+  return true;
 }
 
 /* =====================================================================
@@ -541,7 +559,7 @@ const bus = {
   emit(name, data) { for (const fn of this.handlers[name] || []) fn(data); },
 };
 
-const pointer = {x: 0, y: 0, t: 0, eye: null, lastMove: -99, speed: 0, travel: 0};   // css px, seconds, eye units
+const pointer = {x: 0, y: 0, t: 0, eye: null, lastMove: -99, speed: 0, travel: 0, away: true};   // css px, seconds, eye units
 
 // Three quick turns around the eye in the same direction.
 const circling = {
@@ -603,7 +621,13 @@ const GESTURES = [circling, creeping, shaking, holding];
 
 // 'input' tells behaviour that someone is there: kind is 'move', 'press' or 'key'.
 addEventListener('pointermove', e => {
-  const t = now(), dx = e.clientX - pointer.x, dy = e.clientY - pointer.y, gap = t - pointer.t;
+  const t = now();
+  if (pointer.away) {   // first move after entering the window: just note where it is, it hasn't moved
+    pointer.away = false;
+    Object.assign(pointer, {x: e.clientX, y: e.clientY, t, eye: toEye(e.clientX, e.clientY), lastMove: t, speed: 0, travel: 0});
+    return;
+  }
+  const dx = e.clientX - pointer.x, dy = e.clientY - pointer.y, gap = t - pointer.t;
   // after a pause, judge the move as if it took two frames: a small nudge is slow, a big jump is fast
   pointer.speed = Math.hypot(dx, dy) / (gap > .1 ? 1 / 30 : Math.max(gap, 1e-3));
   pointer.x = e.clientX; pointer.y = e.clientY; pointer.t = t;
@@ -615,7 +639,9 @@ addEventListener('pointermove', e => {
     bus.emit('input', {t, kind: 'move', speed: pointer.speed});
   }
 });
-document.addEventListener('pointerleave', () => { pointer.lastMove = -99; });
+// Leaving the window (relatedTarget is null when the pointer goes outside the page).
+document.addEventListener('pointerout', e => { if (!e.relatedTarget) { pointer.away = true; pointer.lastMove = -99; } });
+addEventListener('blur', () => { pointer.away = true; });
 canvas.addEventListener('pointerdown', e => {
   const t = now();
   pointer.eye = toEye(e.clientX, e.clientY); pointer.lastMove = t;
@@ -652,6 +678,7 @@ const E = {
 };
 const sleep = {level: 0, asleep: false, since: 0, lastInput: 0, nextZ: 0, zs: [], peek: 0, peekUntil: 0};
 const PEEK_SPEED = 350;   // css px/s: moving slower than this, a sleeping eye only peeks
+const DREAM_WAKE_SPEED = 4000;   // while dreaming, only a hard flick (or a click or key) wakes it
 
 function blink(t) { if (t - E.blinkStart > .25) E.blinkStart = t; }
 function gazeFor(v) {   // map a point in eye units to a clamped gaze offset
@@ -754,7 +781,8 @@ function updateBlinkAndPupil(t, dt) {
    ===================================================================== */
 bus.on('input', ({t, kind, speed}) => {
   // a sleeping eye only peeks at slow, careful movement; anything else wakes it
-  if (sleep.asleep && kind === 'move' && speed < PEEK_SPEED) { sleep.peekUntil = t + 1.6; return; }
+  if (sleep.asleep && kind === 'move' && dreaming()) { if (speed < DREAM_WAKE_SPEED) return; }   // play with the flock
+  else if (sleep.asleep && kind === 'move' && speed < PEEK_SPEED) { sleep.peekUntil = t + 1.6; return; }
   wake(t);
 });
 bus.on('circled', dir => {
@@ -905,7 +933,8 @@ function drawSleepWords(t) {
 // Type "ulf" to draw the eye using only the letters of my name. Type it again to go back.
 const ULF_CHARS = ' ulfbenjamisoULFBENJAMISO';
 let ulfMode = false;
-CHEATS.ulf = () => { ulfMode = !ulfMode; setCharset(ulfMode ? ULF_CHARS : DEFAULT_CHARS); };
+function setUlf(on) { ulfMode = on; setCharset(on ? ULF_CHARS : DEFAULT_CHARS); }
+CHEATS.ulf = () => { setUlf(!ulfMode); say(ulfMode ? 'u l f' : 'as you were.', {life: 2}); };
 
 // Ctrl+C with nothing selected copies the eye itself, as text.
 function asciiSnapshot() {
@@ -976,6 +1005,9 @@ const MODES = {hal: 1, mordor: 2, sheikah: 3};
 const mode = {id: 0, target: 0, mix: 0, until: 0, lastLine: -99};
 function setMode(name, secs = 20) { mode.target = MODES[name] || 0; mode.until = now() + secs; }
 for (const name in MODES) CHEATS[name] = () => setMode(mode.target === MODES[name] ? null : name);
+// Other names for the same things.
+for (const w of ['sauron', 'lotr', 'frodo', 'bilbo', 'gandalf']) CHEATS[w] = CHEATS.mordor;
+for (const w of ['zelda', 'link']) CHEATS[w] = CHEATS.sheikah;
 function updateMode(t, dt) {
   if (mode.target && t > mode.until) mode.target = 0;
   if (mode.id !== mode.target) {             // dissolve out of the old scene before switching
@@ -1017,12 +1049,17 @@ function dreamBounds() {   // the whole screen, in eye units
 function seedBoids() {
   const b = dreamBounds();
   boids.length = 0;
-  for (let i = 0; i < 40; i++) {
-    const a = rnd(-.6, .6);   // all roughly heading the same way, so it starts as a flock
-    boids.push({x: rnd(b.x0, b.x1), y: rnd(b.y0, b.y1), vx: Math.cos(a) * BOID.speed, vy: Math.sin(a) * BOID.speed});
+  const heading = rnd(0, TAU);   // start as a few small flocks, all roughly heading the same way
+  for (let f = 0; f < 5; f++) {
+    const fx = rnd(b.x0 * .7, b.x1 * .7), fy = rnd(b.y0 * .7, b.y1 * .7);
+    for (let i = 0; i < 8; i++) {
+      const a = heading + rnd(-.4, .4);
+      boids.push({x: fx + rnd(-.3, .3), y: fy + rnd(-.2, .2), vx: Math.cos(a) * BOID.speed, vy: Math.sin(a) * BOID.speed});
+    }
   }
 }
 function startDream() { seedBoids(); setMode('dream', Infinity); }
+function dreaming() { return mode.target === MODES.dream; }
 
 function updateDream(t, dt) {
   if (sleep.asleep && t - sleep.since > DREAM_AFTER && !mode.target) startDream();
@@ -1057,12 +1094,22 @@ function packBoids() {
   boids.forEach((o, i) => boidData.set([o.x, o.y, o.vx, o.vy], i * 4));
   return boidData;
 }
-// Waking (a sharp move, a click, a key) ends the dream.
+// Waking (a hard flick, a click, a key) ends the dream.
 bus.on('input', () => { if (!sleep.asleep && mode.target === MODES.dream) mode.target = 0; });
 
 Object.assign(window.eye, {
   dream() { fallAsleep(now()); startDream(); },
 });
+
+// "eye" puts everything back: no transformation, one eye, normal letters and colour, calm.
+CHEATS.eye = () => {
+  mode.target = 0; twin.on = false;
+  if (ulfMode) setUlf(false);
+  setPal(0);
+  wake(now());
+  for (const k in mood) mood[k] = 0;
+  say('hello again.', {life: 2});
+};
 
 /* =====================================================================
    15. Render loop
@@ -1121,8 +1168,8 @@ function frame() {
   gl.uniform1f(P1.u.uDizzy, dizziness());
   gl.uniform1f(P1.u.uSpin, E.spin);
   gl.uniform4fv(P1.u['uZ[0]'], packZs(t));
-  gl.uniform3fv(P1.u.uTint, tinted(PAL[pal].tint));
-  gl.uniform3fv(P1.u.uIris, tinted(PAL[pal].iris));
+  gl.uniform3fv(P1.u.uTint, tinted(colors.tint));
+  gl.uniform3fv(P1.u.uIris, tinted(colors.iris));
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -1141,7 +1188,7 @@ function frame() {
   gl.uniform1f(P2.u.uTextBase, atlas.textBase);
   gl.uniform1f(P2.u.uAtlasRows, atlas.rows);
   gl.uniform3fv(P2.u.uBg, BG);
-  gl.uniform3fv(P2.u.uTextCol, c3(PAL[pal].tint));
+  gl.uniform3fv(P2.u.uTextCol, c3(colors.tint));
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 
   requestAnimationFrame(frame);
@@ -1172,12 +1219,13 @@ function openTerminal(open = term.classList.contains('closed')) {
   } else termIn.blur();
 }
 
+const COLOR_NAMES = {white: 0, grey: 0, gray: 0, red: 1, blue: 2, green: 3, amber: 4, orange: 4};
 const FILES = {
   'about.txt': 'Ulf Benjaminsson. Open source developer & teacher.\nThis page is one HTML file. View source; it is meant to be read.',
   'links.txt': ['github.com/ulfben', 'profiles.wordpress.org/ulfben', 'printables.com/@ulfben', '500px.com/p/ulfben'].join('\n'),
 };
 const COMMANDS = {
-  help: () => 'help  ls  cat <file>  whoami  say <text>  iris <text>  sleep  wake  dream  colour  ascii  mood  clear  exit\n...and any word the eye knows.',
+  help: () => 'help  ls  cat <file>  whoami  say <text>  iris <text>  sleep  wake  dream  color [name|rrggbb]  eye  ascii  mood  clear  exit\n...and any word the eye knows.',
   ls: arg => arg === 'secrets' ? 'nice try.' : Object.keys(FILES).join('  ') + '  secrets/',
   cat: arg => FILES[arg] ?? (arg === 'secrets' || arg === 'secrets/' ? 'cat: secrets: Is a directory' : `cat: ${arg || '?'}: No such file`),
   whoami: () => 'a visitor. it knows.',
@@ -1186,7 +1234,13 @@ const COMMANDS = {
   sleep: () => { window.eye.sleep(); },
   wake: () => { window.eye.wake(); },
   dream: () => { window.eye.dream(); return 'sweet dreams. move the mouse slowly.'; },
-  colour: () => { setPal(pal + 1); },
+  color: arg => {
+    if (!arg) { setPal(pal + 1); return; }
+    const i = COLOR_NAMES[arg.toLowerCase()];
+    if (i !== undefined) setPal(i);
+    else if (!setHexColor(arg)) return 'color: try white, red, blue, green, amber or a hex colour like ff8800';
+  },
+  eye: () => { CHEATS.eye(); },
   ascii: () => asciiSnapshot(),
   mood: () => Object.entries(window.eye.mood).map(([k, v]) => `${k}: ${typeof v === 'number' ? v.toFixed(2) : v}`).join('\n'),
   clear: () => { termOut.textContent = ''; },
@@ -1194,7 +1248,8 @@ const COMMANDS = {
   sudo: () => 'the eye does not take orders.',
   rm: () => 'the eye blinks. nothing happens.',
 };
-COMMANDS.color = COMMANDS.colour;
+COMMANDS.colour = COMMANDS.color;   // either spelling
+COMMANDS.reset = COMMANDS.eye;
 COMMANDS.quit = COMMANDS.exit;
 
 function run(line) {
@@ -1240,6 +1295,7 @@ document.getElementById('pal').onclick = () => setPal(pal + 1);
 addEventListener('keydown', e => {
   bus.emit('input', {t: now(), kind: 'key'});
   if (terminalKey(e)) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;   // leave Ctrl+C and friends to the browser
   feedKey(e.key);
   if (e.target.closest && e.target.closest('a')) return;
   if (e.key === ' ') { e.preventDefault(); toggleCard(); }
