@@ -142,6 +142,9 @@ console.log('%cpsst: eye.help()', 'font-family:monospace;color:#7d8494');
    Features plug in without touching the code around them: they listen for
    events with bus.on(), and add codes and commands to the CHEATS and
    COMMANDS tables (sections 11 and 19).
+
+   Comments that start with "Try this" are safe places to tinker: change the
+   value, reload the page, and see what happens.
    ===================================================================== */
 
 /* =====================================================================
@@ -169,6 +172,7 @@ const approach = (cur, target, rate, dt) => cur + (target - cur) * (1 - Math.exp
 const ATLAS_COLS = 16, GW = 48, GH = 84;
 const EDGES = ['-', '/', '|', '\\'];
 const DEFAULT_CHARS = " .'`,-:;~^\"=+*!ilcvoxzunXYOQ0#%&@$B8M";
+// Try this: give DEFAULT_CHARS your own characters, like ' .oO@'. They're sorted by ink, so any order works.
 const PRINTABLE = Array.from({length: 95}, (_, i) => String.fromCharCode(32 + i));
 const GLYPH_FONT = `600 ${Math.round(GH * 0.74)}px ui-monospace,SFMono-Regular,Consolas,Menlo,monospace`;
 
@@ -454,7 +458,7 @@ function program(fs) {
   for (let i = 0; i < n; i++) { const nm = gl.getActiveUniform(p, i).name; u[nm] = gl.getUniformLocation(p, nm); }
   return {p, u};
 }
-const P1 = program(FS_SCENE), P2 = program(FS_ASCII);
+const sceneProgram = program(FS_SCENE), glyphProgram = program(FS_ASCII);
 gl.bindVertexArray(gl.createVertexArray());
 gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
 
@@ -473,7 +477,7 @@ const textTex = makeTexture(gl.NEAREST);
 const fbo = gl.createFramebuffer();
 
 let atlas;
-function setCharset(chars) {   // swap the character set the eye is drawn with
+function setCharset(chars) {   // build the atlas from these characters and hand it to the GPU
   atlas = buildAtlas(chars);
   gl.bindTexture(gl.TEXTURE_2D, atlasTex);
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
@@ -487,7 +491,15 @@ setCharset(DEFAULT_CHARS);
 // characters across the eye as a laptop. Sizes are in CSS px; [ and ] zoom from there.
 const CELL = {across: 80, min: 5, max: 9, aspect: 16 / 9};
 const ZOOMS = [.67, .78, .89, 1, 1.22, 1.44];
-let zoomIdx = 3, W, H, dpr, cw, ch, cols, rows, scale, cx, cy;
+// Try this: CELL.max = 20 and CELL.across = 30 for chunky letters.
+let zoomIdx = 3;   // which of ZOOMS is in use; [ and ] change it
+// Set by resize(), in device pixels unless noted. Used by nearly every section.
+let W, H,          // canvas size
+    dpr,           // device pixels per CSS pixel, capped at 2 to spare the battery
+    cw, ch,        // the size of one character cell
+    cols, rows,    // the grid: how many cells fit on screen
+    scale,         // device pixels per eye unit
+    cx, cy;        // the eye's centre (y counts up from the bottom, as in GL)
 const keyboardUp = () => document.activeElement?.id === 'say-in';
 function resize() {
   dpr = Math.min(devicePixelRatio || 1, 2);
@@ -572,7 +584,8 @@ const PAL = [
   {tint: [120, 255, 150], iris: [80, 225, 125]},
   {tint: [255, 190, 90],  iris: [255, 150, 50]},
 ];
-const SICK = [150, 235, 120], ANGRY = [255, 110, 90];
+// Try this: add a palette of your own; the color button and the color command cycle through them all.
+const SICK = [150, 235, 120], ANGRY = [255, 110, 90];   // the tints of dizziness and annoyance
 let pal = 0;
 let colors = PAL[0];   // what is drawn: one of PAL, or a custom colour
 function setPal(i) {
@@ -630,7 +643,8 @@ const creeping = {
   lastR: null,
   sample(p) {
     const r = Math.hypot(...p.eye);
-    if (this.lastR !== null && r < this.lastR && r < 2.2 && p.speed < 160) bus.emit('creep', (this.lastR - r) * (2.2 - r));
+    const closer = this.lastR !== null && r < this.lastR;
+    if (closer && r < 2.2 && p.speed < 160) bus.emit('creep', (this.lastR - r) * (2.2 - r));   // the nearer, the more it counts
     this.lastR = r;
   },
 };
@@ -737,6 +751,7 @@ canvas.addEventListener('contextmenu', e => e.preventDefault());   // a long pre
    ===================================================================== */
 const mood = {suspicion: 0, annoyance: 0, fear: 0, dizzy: 0};
 const MOOD_FADE = {suspicion: .4, annoyance: .08, fear: 1.5, dizzy: .25};   // per second
+// Try this: annoyance: 0 and it never forgives a poke; fear: .1 and it stays jumpy for ages.
 function feel(name, amount) { mood[name] = clamp01(mood[name] + amount); }
 function fadeMoods(dt) { for (const k in mood) mood[k] *= Math.exp(-dt * MOOD_FADE[k]); }
 const dizziness = () => smoothstep(.15, .45, mood.dizzy);
@@ -744,8 +759,31 @@ const dizziness = () => smoothstep(.15, .45, mood.dizzy);
 /* =====================================================================
    9. The eye's body: gaze, blinking, pupil, sleep
    ===================================================================== */
-const SLEEP_AFTER = 25;   // seconds without any input before it starts nodding off
-const E = {
+// The numbers that give the eye its character. Times are in seconds, distances in eye units.
+const BLINK = {
+  close: .07, shut: .03, open: .11,   // one blink: the lids drop fast, rest a moment, rise more slowly
+  every: [2, 6.5],                    // the pause between blinks
+  double: .15,                        // the chance that a blink comes as a quick pair
+};
+const GAZE = {
+  reach: [.5, .26],     // how far the iris travels left/right and up/down
+  soft: .6,             // how gently it nears that limit as you move away
+  wander: [.45, .22],   // how far it looks around when no one is there
+  snap: 38,             // how fast it jumps to a new point: real eyes move in quick saccades
+  watch: 4,             // how long it keeps watching a pointer that stopped (longer when suspicious)
+};
+const PUPIL = {rest: .12, far: .09, near: .19, poked: .07, scared: .06};   // radius, in eye units
+const SLEEP = {
+  after: 25,     // quiet seconds before it starts nodding off
+  drift: 9,      // seconds from drowsy to asleep
+  nod: .15,      // the chance per second that it jerks awake again while drifting off
+  zEvery: 1.5,   // seconds between rising Zs
+  zLife: 3.6,    // how long a Z takes to rise and fade
+};
+// Try this: BLINK.open = 1 for slow-motion blinks, GAZE.snap = 3 for a lazy, drifting eye,
+// PUPIL.near = .3 for a wide-eyed stare, or SLEEP.after = 5 to watch it nod off almost at once.
+
+const body = {   // the eye's physical state: where it looks, its lids and pupil
   gaze: [0, 0], fix: [0, 0], target: [0, 0],
   lastFix: 0, nextMicro: 0, nextWander: 0,
   blinkStart: -9, nextBlink: rnd(1.5, 4),
@@ -758,12 +796,14 @@ const sleep = {level: 0, asleep: false, since: 0, lastInput: 0, nextZ: 0, zs: []
 const PEEK_SPEED = 900;   // css px/s: moving slower than this, a sleeping eye only peeks
 const DREAM_WAKE_SPEED = 4000;   // while dreaming, only a hard flick (or a click or key) wakes it
 
-function blink(t) { if (t - E.blinkStart > .25) E.blinkStart = t; }
-function gazeFor(v) {   // map a point in eye units to a clamped gaze offset
-  const k = Math.hypot(v[0], v[1]) || 1e-6, m = k / (k + .6);
-  return [v[0] / k * m * .5, v[1] / k * m * .26];
+function blink(t) { if (t - body.blinkStart > .25) body.blinkStart = t; }
+// Where to look to see a point (in eye units). A far point doesn't push the iris off the eye:
+// it nears the edge of its reach more and more slowly as the point moves away.
+function gazeFor(v) {
+  const dist = Math.hypot(v[0], v[1]) || 1e-6, ease = dist / (dist + GAZE.soft);
+  return [v[0] / dist * ease * GAZE.reach[0], v[1] / dist * ease * GAZE.reach[1]];
 }
-const tracking = t => pointer.eye && t - pointer.lastMove < 4 + 8 * mood.suspicion;   // suspicious eyes keep watching
+const tracking = t => pointer.eye && t - pointer.lastMove < GAZE.watch + 8 * mood.suspicion;   // suspicious eyes keep watching
 
 function wake(t) {
   if (sleep.asleep || sleep.level > .4) { feel('fear', 1); sleep.zs.length = 0; }
@@ -772,87 +812,87 @@ function wake(t) {
 function fallAsleep(t) { sleep.level = 1; sleep.asleep = true; sleep.since = t; sleep.nextZ = t + .4; }
 
 function updateSleep(t, dt) {
-  if (!sleep.asleep && t - sleep.lastInput > SLEEP_AFTER) {
-    sleep.level = Math.min(1, sleep.level + dt / 9);
-    if (!reduced && sleep.level > .35 && sleep.level < .95 && Math.random() < dt * .15) sleep.level -= .45;   // nods off, catches itself
+  if (!sleep.asleep && t - sleep.lastInput > SLEEP.after) {
+    sleep.level = Math.min(1, sleep.level + dt / SLEEP.drift);
+    if (!reduced && sleep.level > .35 && sleep.level < .95 && Math.random() < dt * SLEEP.nod) sleep.level -= .45;   // nods off, catches itself
     if (sleep.level >= 1) fallAsleep(t);
   }
   sleep.peek = approach(sleep.peek, sleep.asleep && t < sleep.peekUntil ? 1 : 0, 5, dt);
   if (sleep.peek > .1) sleep.nextZ = t + 1;   // no snoring while peeking
-  if (sleep.asleep && t > sleep.nextZ) { sleep.zs.push(t); sleep.nextZ = t + 1.5; }
-  while (sleep.zs.length && t - sleep.zs[0] > 3.6) sleep.zs.shift();
+  if (sleep.asleep && t > sleep.nextZ) { sleep.zs.push(t); sleep.nextZ = t + SLEEP.zEvery; }
+  while (sleep.zs.length && t - sleep.zs[0] > SLEEP.zLife) sleep.zs.shift();
 }
 
 function updateDizzy(t, dt) {
   const dz = dizziness();
-  if (E.wasDizzy && dz === 0) { blink(t); E.shakeOff = t; }   // blink hard, shake it off
-  E.wasDizzy = dz > 0;
-  E.spin += dt * E.spinDir * 10 * dz;
+  if (body.wasDizzy && dz === 0) { blink(t); body.shakeOff = t; }   // blink hard, shake it off
+  body.wasDizzy = dz > 0;
+  body.spin += dt * body.spinDir * 10 * dz;
   // still recovering: the odd involuntary twitch, rarer as it settles
   if (!reduced && dz < 1 && mood.dizzy > .03 && Math.random() < dt * 3 * mood.dizzy) {
-    E.gaze[0] += rnd(-.08, .08); E.gaze[1] += rnd(-.04, .04);
+    body.gaze[0] += rnd(-.08, .08); body.gaze[1] += rnd(-.04, .04);
     if (Math.random() < .3) blink(t);
   }
 }
 
 function chooseTarget(t) {
   const peeking = sleep.asleep && sleep.peek > .1, reading = readingTarget(t);
-  if (t - E.poke < .7) E.target = E.pokeDir;
-  else if (reading) E.target = reading;   // follows the text being typed (section 13)
-  else if (peeking && pointer.eye) E.target = gazeFor(pointer.eye);
-  else if (sleep.level > 0) E.target = [0, -.1 * sleep.level];
+  if (t - body.poke < .7) body.target = body.pokeDir;
+  else if (reading) body.target = reading;   // follows the text being typed (section 13)
+  else if (peeking && pointer.eye) body.target = gazeFor(pointer.eye);
+  else if (sleep.level > 0) body.target = [0, -.1 * sleep.level];
   else if (tracking(t) && mood.annoyance > .6) {   // fed up: pointedly looks away from you
     const g = gazeFor(pointer.eye);
-    E.target = [-g[0] * .8, -g[1] * .5 + .05];
+    body.target = [-g[0] * .8, -g[1] * .5 + .05];
   }
-  else if (tracking(t)) E.target = gazeFor(pointer.eye);
-  else if (reduced) E.target = [0, 0];
-  else if (t > E.nextWander) {
+  else if (tracking(t)) body.target = gazeFor(pointer.eye);
+  else if (reduced) body.target = [0, 0];
+  else if (t > body.nextWander) {
     const a = rnd(0, TAU), r = Math.random() ** 1.5;
-    E.target = [Math.cos(a) * r * .45, Math.sin(a) * r * .22];
-    E.nextWander = t + rnd(.6, 2.4);
+    body.target = [Math.cos(a) * r * GAZE.wander[0], Math.sin(a) * r * GAZE.wander[1]];
+    body.nextWander = t + rnd(.6, 2.4);
   }
 }
 
 function moveEyes(t, dt) {
   // saccades: the fixation point jumps, the eye snaps to it
-  const dx = E.target[0] - E.fix[0], dy = E.target[1] - E.fix[1], jump = Math.hypot(dx, dy);
-  if (jump > .03 && t - E.lastFix > .05) {
+  const dx = body.target[0] - body.fix[0], dy = body.target[1] - body.fix[1], jump = Math.hypot(dx, dy);
+  if (jump > .03 && t - body.lastFix > .05) {
     if (jump > .3 && Math.random() < .25 && !reduced) blink(t);
-    E.fix = [...E.target]; E.lastFix = t;
+    body.fix = [...body.target]; body.lastFix = t;
     bus.emit('saccade', t);
   }
-  if (!reduced && t > E.nextMicro) {
-    E.fix = [E.fix[0] + rnd(-.01, .01), E.fix[1] + rnd(-.006, .006)];
-    E.nextMicro = t + rnd(.3, 1.2);
+  if (!reduced && t > body.nextMicro) {
+    body.fix = [body.fix[0] + rnd(-.01, .01), body.fix[1] + rnd(-.006, .006)];
+    body.nextMicro = t + rnd(.3, 1.2);
   }
-  E.gaze[0] = approach(E.gaze[0], E.fix[0], 38, dt);
-  E.gaze[1] = approach(E.gaze[1], E.fix[1], 38, dt);
+  body.gaze[0] = approach(body.gaze[0], body.fix[0], GAZE.snap, dt);
+  body.gaze[1] = approach(body.gaze[1], body.fix[1], GAZE.snap, dt);
   const dz = dizziness();
   if (dz > 0) {   // eyes rolling around in circles
-    const w = t * 7 * E.spinDir;
-    E.gaze[0] += (Math.cos(w) * .24 - E.gaze[0]) * dz;
-    E.gaze[1] += (Math.sin(w) * .12 - E.gaze[1]) * dz;
-    E.fix = [...E.gaze];
+    const w = t * 7 * body.spinDir;
+    body.gaze[0] += (Math.cos(w) * .24 - body.gaze[0]) * dz;
+    body.gaze[1] += (Math.sin(w) * .12 - body.gaze[1]) * dz;
+    body.fix = [...body.gaze];
   }
-  const so = t - E.shakeOff;
-  if (so < .5) E.gaze[0] += Math.sin(so * 45) * .1 * (1 - so / .5);
+  const so = t - body.shakeOff;
+  if (so < .5) body.gaze[0] += Math.sin(so * 45) * .1 * (1 - so / .5);
 }
 
 function updateBlinkAndPupil(t, dt) {
-  if (!reduced && t > E.nextBlink) {
+  if (!reduced && t > body.nextBlink) {
     blink(t);
-    E.nextBlink = t + (Math.random() < .15 ? .32 : rnd(2, 6.5));
+    body.nextBlink = t + (Math.random() < BLINK.double ? .32 : rnd(...BLINK.every));
   }
-  const flinching = t - E.poke < .4;
-  E.squint = approach(E.squint, flinching ? .18 : 1, flinching ? 30 : 6, dt);
-  E.squeeze = approach(E.squeeze, E.squeezed ? 1 : 0, E.squeezed ? 12 : 3, dt);
+  const flinching = t - body.poke < .4;
+  body.squint = approach(body.squint, flinching ? .18 : 1, flinching ? 30 : 6, dt);
+  body.squeeze = approach(body.squeeze, body.squeezed ? 1 : 0, body.squeezed ? 12 : 3, dt);
 
-  let pt = .12;   // dilates when the cursor is close, shrinks when poked or scared
-  if (tracking(t)) pt = .09 + .1 * clamp01((1.6 - Math.hypot(...pointer.eye)) / 1.4);
-  if (t - E.poke < 1) pt = .07;
-  pt += (.06 - pt) * mood.fear;
-  E.pupil = approach(E.pupil, pt, 4, dt);
+  let pt = PUPIL.rest;   // dilates when the cursor is close, shrinks when poked or scared
+  if (tracking(t)) pt = PUPIL.far + (PUPIL.near - PUPIL.far) * clamp01((1.6 - Math.hypot(...pointer.eye)) / 1.4);
+  if (t - body.poke < 1) pt = PUPIL.poked;
+  pt += (PUPIL.scared - pt) * mood.fear;
+  body.pupil = approach(body.pupil, pt, 4, dt);
 }
 
 /* =====================================================================
@@ -867,19 +907,21 @@ bus.on('input', ({t, kind, speed, finger}) => {
 });
 bus.on('circled', dir => {
   if (reduced || mood.dizzy > .3) return;
-  mood.dizzy = 1; E.spinDir = dir;
+  mood.dizzy = 1; body.spinDir = dir;
 });
+// What it mutters when poked, by how fed up it is. Try this: add your own, like [.3, 'hm?'].
+const GRUMBLES = [[.9, 'stop it.'], [.75, 'hey.'], [.55, 'ow.']];
 bus.on('poke', ({x, y, t}) => {   // flinch and look away, and get a little more fed up each time
-  E.poke = t;
+  body.poke = t;
   const k = Math.hypot(x, y) || 1;
-  E.pokeDir = [-x / k * .45, -y / k * .2 + rnd(-.05, .05)];
+  body.pokeDir = [-x / k * .45, -y / k * .2 + rnd(-.05, .05)];
   feel('annoyance', .22);
-  const grumble = mood.annoyance > .9 ? 'stop it.' : mood.annoyance > .75 ? 'hey.' : mood.annoyance > .55 ? 'ow.' : '';
-  if (grumble && t - E.lastGrumble > 2.5) { say(grumble, {life: 1.8}); E.lastGrumble = t; }
+  const grumble = GRUMBLES.find(([level]) => mood.annoyance > level)?.[1];
+  if (grumble && t - body.lastGrumble > 2.5) { say(grumble, {life: 1.8}); body.lastGrumble = t; }
 });
 bus.on('creep', amount => feel('suspicion', amount * .9));
-bus.on('hold', () => { E.squeezed = true; });
-bus.on('release', t => { E.squeezed = false; blink(t); feel('annoyance', .15); });
+bus.on('hold', () => { body.squeezed = true; });
+bus.on('release', t => { body.squeezed = false; blink(t); feel('annoyance', .15); });
 bus.on('shaken', t => { feel('fear', 1); blink(t); });
 
 // Coming back to the tab after a while: it was caught off guard.
@@ -889,7 +931,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     hiddenAt = t;
     // the loop is paused in a hidden tab, so let a timer close the tab icon's eye instead
-    hiddenSleep = setTimeout(() => setTabAsleep(true), (SLEEP_AFTER + 10) * 1000);
+    hiddenSleep = setTimeout(() => setTabAsleep(true), (SLEEP.after + 10) * 1000);
     return;
   }
   clearTimeout(hiddenSleep);
@@ -911,7 +953,7 @@ function setTabAsleep(on) {
   document.title = on ? 'Ulf Benjaminsson · zzz' : 'Ulf Benjaminsson';
 }
 
-function update(t, dt) {
+function updateEye(t, dt) {   // one step of everything in sections 7 to 10
   for (const g of GESTURES) g.tick?.(dt, t);
   fadeMoods(dt);
   updateSleep(t, dt);
@@ -924,12 +966,13 @@ function update(t, dt) {
 
 // The expression: how far the lids are open, from everything the eye is feeling.
 function face(t) {
-  const e = t - E.blinkStart;
-  let lid = e < .07 ? 1 - e / .07 : e < .1 ? 0 : e < .21 ? (e - .1) / .11 : 1;
+  const e = t - body.blinkStart;
+  const down = BLINK.close, up = BLINK.close + BLINK.shut;   // lid: 1 open, 0 shut
+  let lid = e < down ? 1 - e / down : e < up ? 0 : e < up + BLINK.open ? (e - up) / BLINK.open : 1;
   lid = lid * lid * (3 - 2 * lid);
   const sleepy = sleep.asleep ? .2 * sleep.peek : 1 - sleep.level;   // asleep: shut, or a sliver to peek
-  return lid * E.squint * sleepy
-    * (1 - .93 * E.squeeze)
+  return lid * body.squint * sleepy
+    * (1 - .93 * body.squeeze)
     * (1 - .35 * dizziness())
     * (1 - .45 * mood.suspicion)
     * (1 - .25 * mood.annoyance)
@@ -946,9 +989,10 @@ function face(t) {
    which fires the moment it is complete (feedKey, below).
    window.eye is the console API; it too grows section by section.
    ===================================================================== */
-const CHEATS = {};   // typed sequence -> function
+const CHEATS = {};   // code -> function
+// Try this: CHEATS.blink = () => blink(now()); then type blink and finish the word.
 const KEY_NAMES = {ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→'};
-let typed = '';
+let sequence = '';   // the last keys, swipes and taps, for codes like the Konami code
 // On a phone, swipes are arrow keys and taps are dots, so ↑↑↓↓←→←→ then two taps is the Konami code.
 bus.on('swipe', arrow => feedKey(arrow));
 bus.on('tap', () => feedKey('•'));
@@ -958,14 +1002,30 @@ const isSequence = code => /[↑↓←→•]/.test(code);
 function feedKey(key) {   // returns true if a code fired
   const k = KEY_NAMES[key] || (key.length === 1 ? key.toLowerCase() : '');
   if (!k) return false;
-  typed = (typed + k).slice(-24);
-  for (const code in CHEATS) if (isSequence(code) && typed.endsWith(code)) { typed = ''; CHEATS[code](); return true; }
+  sequence = (sequence + k).slice(-24);
+  for (const code in CHEATS) if (isSequence(code) && sequence.endsWith(code)) { sequence = ''; CHEATS[code](); return true; }
   return false;
+}
+
+// Commands arrive from the terminal, from Enter on the page and from links, all through these two.
+function parseCommand(line) {   // "color  red" -> {cmd: 'color', name: 'color', arg: 'red'}
+  const [cmd = '', ...rest] = line.trim().split(/\s+/);
+  return {cmd, name: cmd.toLowerCase(), arg: rest.join(' ')};
+}
+// Runs a command (COMMANDS, section 19) or a code word. Returns its output, '' when it has
+// nothing to say, or undefined when the name means nothing to the eye.
+function execute(name, arg = '') {
+  if (COMMANDS[name]) return COMMANDS[name](arg) ?? '';
+  if (CHEATS[name] && !isSequence(name)) { CHEATS[name](); return ''; }
 }
 
 // For the curious, and for testing: try eye.help() in the console.
 window.eye = {
-  help() { console.log('eye.sleep()  eye.wake()  eye.poke()  eye.spin(dir)  eye.say(text)  eye.iris(text)  eye.ascii()  eye.mode(name)  eye.twin()  eye.dream()  eye.mood'); console.log('...or press ~ for a terminal.'); },
+  help() {
+    console.log('eye.sleep()  eye.wake()  eye.poke()  eye.spin(dir)  eye.say(text)  eye.iris(text)');
+    console.log('eye.ascii()  eye.mode(name)  eye.twin()  eye.dream()  eye.mood');
+    console.log('...or press ~ for a terminal.');
+  },
   sleep() { fallAsleep(now()); },
   wake() { wake(now()); },
   poke() { bus.emit('poke', {x: rnd(-.3, .3), y: rnd(-.1, .1), t: now()}); },
@@ -981,22 +1041,31 @@ window.eye = {
    ===================================================================== */
 const pick = list => list[Math.floor(Math.random() * list.length)];
 
+// The halo is the ring of loose speckles around the eye (drawn in the shader, section 3).
+// Words placed in it sit on the same squashed ellipse, and keep clear of the arc where the Zs rise.
+const haloPoint = (angle, r) => [Math.cos(angle) * r / .85, Math.sin(angle) * r / 1.55];
+const clearOfZs = angle => angle < .35 || angle > 1.4;
+
 // Now and then, when the eye holds still, a phrase appears around the iris.
 const IRIS_PHRASES = ['i see you', 'hello there', 'look closer', 'still here', 'made by ulf', 'blink first'];
-let irisPhrase = null, irisPinnedUntil = 0;   // eye.iris() pins a phrase for a few seconds
+// Try this: add a phrase of your own. Keep it short: it has to fit across the iris.
+let irisPhrase = null, irisPinnedUntil = 0;
+function showInIris(phrase = pick(IRIS_PHRASES), secs = 6) {   // hold a phrase in the iris for a while
+  irisPhrase = String(phrase); irisPinnedUntil = now() + secs;
+}
 bus.on('saccade', t => { if (t > irisPinnedUntil) irisPhrase = Math.random() < .3 ? pick(IRIS_PHRASES) : null; });
 
 function drawIrisText(t, open) {
-  const held = t - E.lastFix, pinned = t < irisPinnedUntil;
+  const held = t - body.lastFix, pinned = t < irisPinnedUntil;
   if (!irisPhrase || (!pinned && held < 1.8) || open < .8 || dizziness() > 0) return;
   const alpha = pinned ? 1 : Math.min(1, (held - 1.8) / .6), r = .26;
-  const [c0] = cellOf(E.gaze[0], 0), n = irisPhrase.length;
+  const [c0] = cellOf(body.gaze[0], 0), n = irisPhrase.length;
   // one letter per column, riding the top arc of the iris
   [...irisPhrase].forEach((chr, i) => {
     const col = c0 - (n >> 1) + i;
-    const dx = ((col + .5) * cw - cx) / scale - E.gaze[0];
+    const dx = ((col + .5) * cw - cx) / scale - body.gaze[0];
     if (Math.abs(dx) >= r) return;
-    const [, row] = cellOf(0, E.gaze[1] + Math.sqrt(r * r - dx * dx));
+    const [, row] = cellOf(0, body.gaze[1] + Math.sqrt(r * r - dx * dx));
     text.put(col, row, chr, alpha * .9);
   });
 }
@@ -1004,15 +1073,16 @@ function drawIrisText(t, open) {
 // After sleeping for a while, words surface among the stray characters around the eye.
 const SLEEP_WORDS = ['shh', 'counting frames', '60 sheep per second', 'five more minutes',
                      'dreaming in ascii', 'vsync', 'do not disturb', 'zz', 'ulf was here'];
+// Try this: add a word of your own, then type sleep and wait for it to surface.
 const sleepWords = [];
 function updateSleepWords(t) {
   if (!sleep.asleep) { sleepWords.length = 0; return; }
   const asleepFor = t - sleep.since;
   if (asleepFor < 6 || sleepWords.length >= 6 || sleepWords.length > (asleepFor - 6) / 3) return;
   for (let tries = 0; tries < 20; tries++) {   // find a spot in the halo, away from the Zs and other words
-    let a = rnd(0, TAU);
-    if (a > .35 && a < 1.4) continue;
-    const rr = rnd(1, 1.22), x = Math.cos(a) * rr / .85, y = Math.sin(a) * rr / 1.55;
+    const a = rnd(0, TAU);
+    if (!clearOfZs(a)) continue;
+    const [x, y] = haloPoint(a, rnd(1, 1.22));
     if (sleepWords.some(w => Math.hypot(w.x - x, (w.y - y) * 3) < .5)) continue;
     const used = sleepWords.map(w => w.str);
     sleepWords.push({x, y, born: t, str: pick(SLEEP_WORDS.filter(s => !used.includes(s)))});
@@ -1028,9 +1098,9 @@ function drawSleepWords(t) {
 // Typing "ulf" calls it up, and puts the name in the iris too.
 const signature = {next: rnd(30, 60), at: null, x: 0, y: 0};
 function showSignature(t) {
-  let a; do a = rnd(0, TAU); while (a > .35 && a < 1.4);   // not where the Zs rise
-  const rr = rnd(1.02, 1.2);
-  Object.assign(signature, {at: t, x: Math.cos(a) * rr / .85, y: Math.sin(a) * rr / 1.55, next: t + rnd(40, 90)});
+  let a; do a = rnd(0, TAU); while (!clearOfZs(a));
+  const [x, y] = haloPoint(a, rnd(1.02, 1.2));
+  Object.assign(signature, {at: t, x, y, next: t + rnd(40, 90)});
 }
 function drawSignature(t) {
   if (t > signature.next && !sleep.asleep && !mode.id) showSignature(t);   // not mid-transformation (section 16)
@@ -1039,10 +1109,10 @@ function drawSignature(t) {
   if (age > 5) { signature.at = null; return; }
   text.putAt(signature.x, signature.y, 'ulf', .55 * Math.min(1, age / 1.2, (5 - age) / 1.2));
 }
-CHEATS.ulf = () => { showSignature(now()); window.eye.iris('ulf'); };
+CHEATS.ulf = () => { showSignature(now()); showInIris('ulf'); };
 
 Object.assign(window.eye, {
-  iris(phrase = pick(IRIS_PHRASES)) { irisPhrase = String(phrase); irisPinnedUntil = now() + 6; },
+  iris(phrase) { showInIris(phrase); },
 });
 
 /* =====================================================================
@@ -1053,7 +1123,15 @@ Object.assign(window.eye, {
    Enter also runs a few commands ("color red", "say hi"). Anything else
    lingers for a few seconds and fades.
    ===================================================================== */
-const LINE = {y: -.6, max: 40, linger: 4, fade: 1.5, pause: .6, vanish: .4};
+const LINE = {
+  y: -.6,         // where the line sits, in eye units below the centre
+  max: 40,        // characters kept; older ones scroll off the left
+  linger: 4,      // seconds it stays after the last key
+  fade: 1.5,      // seconds it takes to fade
+  pause: .6,      // a pause this long finishes a word, so a code can fire
+  vanish: .4,     // seconds the wink-out takes
+};
+// Try this: linger: 30 keeps what you typed on screen for half a minute.
 const LINE_COMMANDS = ['say', 'iris', 'sleep', 'wake', 'dream', 'color', 'colour', 'eye', 'reset', 'twin'];
 const sayIn = document.getElementById('say-in');   // the phone's typing field, further down
 const line = {text: '', lastKey: -9, vanishAt: null, checked: true};
@@ -1073,11 +1151,10 @@ function tryCode(t) {   // fire the last word if it is a code the eye knows
   return true;
 }
 function runLine(t) {   // Enter: a few terminal commands (section 19) work from the page too
-  const [cmd = '', ...rest] = line.text.trim().split(' ');
-  const name = cmd.toLowerCase();
+  const {name, arg} = parseCommand(line.text);
   if (!LINE_COMMANDS.includes(name)) return;
   lineVanish(t);
-  COMMANDS[name](rest.join(' ').trim());
+  execute(name, arg);
 }
 function lineKey(key, t) {
   if (line.vanishAt !== null || t - line.lastKey > LINE.linger + LINE.fade) lineClear();   // start afresh
@@ -1089,7 +1166,7 @@ function lineKey(key, t) {
     line.text = (line.text + (c >= 32 && c < 127 ? key : '?')).slice(-LINE.max);
     line.checked = key === ' ';
     const w = lastWord(line.text);   // the eye's reflection of what it's reading
-    if (w) { irisPhrase = [...w].reverse().join('').slice(0, 8); irisPinnedUntil = t + 1.5; }
+    if (w) showInIris([...w].reverse().join('').slice(0, 8), 1.5);
   }
   line.lastKey = t;
 }
@@ -1202,7 +1279,7 @@ const winkAmount = t => { const e = (t - winkStart) / .7; return e > 0 && e < 1 
 CHEATS.hello = () => { winkStart = now(); say('hi.', {life: 1.6}); };
 
 // The Konami code opens a second, smaller eye beside the first.
-const twin = {on: false, appear: 0, gaze: [0, 0], pos: [1.3, .3], size: .36};
+const twin = {on: false, appear: 0, gaze: [0, 0], pos: [1.3, .3], size: .36};   // try this: size: .7
 CHEATS['↑↑↓↓←→←→ba'] = () => { twin.on = !twin.on; };
 CHEATS['↑↑↓↓←→←→••'] = CHEATS['↑↑↓↓←→←→ba'];   // the touch version
 function updateTwin(t, dt) {
@@ -1211,7 +1288,7 @@ function updateTwin(t, dt) {
   twin.pos = roomX >= 1.25 ? [Math.min(1.3, roomX), .32] : [.45, .95];
   const v = pointer.eye && tracking(t)
     ? gazeFor([(pointer.eye[0] - twin.pos[0]) / twin.size, (pointer.eye[1] - twin.pos[1]) / twin.size])
-    : E.gaze;
+    : body.gaze;
   twin.gaze[0] = approach(twin.gaze[0], v[0], 20, dt);       // a touch slower than the big one
   twin.gaze[1] = approach(twin.gaze[1], v[1], 20, dt);
 }
@@ -1282,6 +1359,7 @@ const BOID = {
   gather: .4, align: .8,       // pull towards neighbours, and towards their heading
   wander: 1.5,                 // each boid's own drifting whim, so they don't fly in lockstep
 };
+// Try this: apart: .5 for a loose crowd, wander: 6 for a tipsy flock, or fear: 1.5 for very shy boids.
 
 function dreamBounds() {   // the whole screen, in eye units
   return {x0: -cx / scale, x1: (W - cx) / scale, y0: -cy / scale, y1: (H - cy) / scale};
@@ -1294,17 +1372,21 @@ function seedBoids() {
     const fx = rnd(b.x0 * .7, b.x1 * .7), fy = rnd(b.y0 * .7, b.y1 * .7);
     for (let i = 0; i < 8; i++) {
       const a = heading + rnd(-.4, .4);
-      boids.push({x: fx + rnd(-.3, .3), y: fy + rnd(-.2, .2), vx: Math.cos(a) * BOID.speed, vy: Math.sin(a) * BOID.speed, turn: 0});
+      boids.push({
+        x: fx + rnd(-.3, .3), y: fy + rnd(-.2, .2),
+        vx: Math.cos(a) * BOID.speed, vy: Math.sin(a) * BOID.speed,
+        turn: 0,   // its own wandering turn: the random walk in updateDream
+      });
     }
   }
 }
-function startDream() { seedBoids(); setMode('dream', Infinity); }
+function startDreaming() { fallAsleep(now()); seedBoids(); setMode('dream', Infinity); }
 function dreaming() { return mode.target === MODES.dream; }
 
 function updateDream(t, dt) {
   if (mode.id !== MODES.dream) return;
   const b = dreamBounds(), w = b.x1 - b.x0, h = b.y1 - b.y0;
-  const near = pointer.eye && t - pointer.lastMove < 1.5 ? pointer.eye : null;
+  const predator = pointer.eye && t - pointer.lastMove < 1.5 ? pointer.eye : null;
   for (const me of boids) {
     // the three classic rules: steer apart from close neighbours, along with and towards the rest
     let ax = 0, ay = 0, cxs = 0, cys = 0, vxs = 0, vys = 0, n = 0;
@@ -1325,13 +1407,13 @@ function updateDream(t, dt) {
     // random walk: a turning rate that drifts and relaxes back to straight, applied sideways
     me.turn += rnd(-1, 1) * BOID.wander * Math.sqrt(dt) - me.turn * 1.5 * dt;   // sqrt(dt): same wobble at any frame rate
     ax -= me.vy * me.turn; ay += me.vx * me.turn;
-    if (near) {   // the pointer is a predator: swerve around it before getting there
+    if (predator) {   // the pointer is a predator: swerve around it before getting there
       // the point of the path ahead (the next `ahead` seconds) that passes closest to the pointer;
       // pushing that point out of the circle turns the boid sideways early instead of bouncing off
-      const px = near[0] - me.x, py = near[1] - me.y;
+      const px = predator[0] - me.x, py = predator[1] - me.y;
       const lx = me.vx * BOID.ahead, ly = me.vy * BOID.ahead;
       const u = clamp01((px * lx + py * ly) / (lx * lx + ly * ly + 1e-6));
-      let dx = me.x + lx * u - near[0], dy = me.y + ly * u - near[1], d = Math.hypot(dx, dy);
+      let dx = me.x + lx * u - predator[0], dy = me.y + ly * u - predator[1], d = Math.hypot(dx, dy);
       if (d < 1e-3) { dx = -me.vy; dy = me.vx; d = Math.hypot(dx, dy) || 1; }   // dead centre: pick a side
       if (d < BOID.fear) {
         const k = (BOID.fear - d) / BOID.fear * 5 / d / (1 + u);   // nearer in time, harder
@@ -1339,7 +1421,7 @@ function updateDream(t, dt) {
       }
     }
     me.vx += ax * dt; me.vy += ay * dt;
-    const sp = Math.hypot(me.vx, me.vy) || 1, target = BOID.speed * (near ? 1.6 : 1);
+    const sp = Math.hypot(me.vx, me.vy) || 1, target = BOID.speed * (predator ? 1.6 : 1);
     const k = (sp + (target - sp) * Math.min(1, dt * 2)) / sp;   // ease back to cruising speed
     me.vx *= k; me.vy *= k;
     // wrap around the screen edges
@@ -1356,7 +1438,7 @@ bus.on('tap', ({t, finger}) => { if (finger && dreaming()) bus.emit('input', {t,
 bus.on('input', () => { if (!sleep.asleep && mode.target === MODES.dream) mode.target = 0; });
 
 Object.assign(window.eye, {
-  dream() { fallAsleep(now()); startDream(); },
+  dream() { startDreaming(); },
 });
 
 
@@ -1364,82 +1446,106 @@ Object.assign(window.eye, {
    18. Render loop
    ===================================================================== */
 const BG = [7 / 255, 8 / 255, 11 / 255];
-const c3 = a => a.map(v => v / 255);
+const rgb01 = a => a.map(v => v / 255);   // 0..255 colours to the 0..1 that shaders use
 const zData = new Float32Array(16);
 function packZs(t) {
-  zData.fill(0);
+  zData.fill(0);   // each Z drifts up and to the right, wobbling, and grows as it rises
   sleep.zs.slice(-4).forEach((born, i) => {
     const age = t - born;
     zData[i * 4]     = .55 + age * .09 + Math.sin(age * 2.2) * .04;
     zData[i * 4 + 1] = .45 + age * .13;
     zData[i * 4 + 2] = .13 + age * .035;
-    zData[i * 4 + 3] = clamp01(Math.min(age / .4, (3.6 - age) / .8));
+    zData[i * 4 + 3] = clamp01(Math.min(age / .4, (SLEEP.zLife - age) / .8));
   });
   return zData;
 }
 
-let prev = now();
-function frame() {
-  const t = now(), dt = Math.min(t - prev, .05); prev = t;
-  update(t, dt);
-  updateTwin(t, dt);
-  updateMode(t, dt);
-  updateDream(t, dt);
-  const open = face(t);
-  const seasick = .6 * dizziness(), cross = .35 * smoothstep(.4, 1, mood.annoyance);
-  const tinted = a => c3(a.map((v, i) => {   // a little green when dizzy, a little red when annoyed
-    const s = v + (SICK[i] - v) * seasick;
-    return s + (ANGRY[i] - s) * cross;
-  }));
+// Everything that moves, one small step. Each part lives in its own section.
+function simulate(t, dt) {
+  updateEye(t, dt);     // gestures, moods and the body (section 10)
+  updateTwin(t, dt);    // section 15
+  updateMode(t, dt);    // section 16
+  updateDream(t, dt);   // section 17
+}
 
+// The text layer: everything that wants real letters on screen writes them now.
+function writeText(t, open) {
   text.begin();
   drawMessages(t, open);
   drawNotes(t);
   text.end();
+}
 
+// Pass 1: the scene, once per cell, into sceneTex. The uniforms carry this frame's state to the shader.
+function renderScene(t, open) {
+  const seasick = .6 * dizziness(), cross = .35 * smoothstep(.4, 1, mood.annoyance);
+  const tinted = a => rgb01(a.map((v, i) => {   // a little green when dizzy, a little red when annoyed
+    const s = v + (SICK[i] - v) * seasick;
+    return s + (ANGRY[i] - s) * cross;
+  }));
+  const u = sceneProgram.u;
   gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
   gl.viewport(0, 0, cols, rows);
-  gl.useProgram(P1.p);
-  gl.uniform2f(P1.u.uCell, cw, ch);
-  gl.uniform2f(P1.u.uCenter, cx, cy);
-  gl.uniform2f(P1.u.uGaze, E.gaze[0], E.gaze[1]);
-  gl.uniform2f(P1.u.uGaze2, twin.gaze[0], twin.gaze[1]);
-  gl.uniform4f(P1.u.uEye2, twin.pos[0], twin.pos[1], twin.size, twin.appear > .01 ? twin.appear : 0);
-  gl.uniform1f(P1.u.uWink, winkAmount(t));
-  gl.uniform1i(P1.u.uAlt, mode.id);
-  gl.uniform1f(P1.u.uAltMix, mode.mix);
-  if (mode.id === MODES.dream) gl.uniform4fv(P1.u['uBoid[0]'], packBoids());
-  gl.uniform1f(P1.u.uScale, scale);
-  gl.uniform1f(P1.u.uOpen, open);
-  gl.uniform1f(P1.u.uPupil, E.pupil);
-  gl.uniform1f(P1.u.uTime, t);
-  gl.uniform1f(P1.u.uFlicker, reduced ? 0 : 1);
-  gl.uniform1f(P1.u.uDizzy, dizziness());
-  gl.uniform1f(P1.u.uSpin, E.spin);
-  gl.uniform4fv(P1.u['uZ[0]'], packZs(t));
-  gl.uniform3fv(P1.u.uTint, tinted(colors.tint));
-  gl.uniform3fv(P1.u.uIris, tinted(colors.iris));
+  gl.useProgram(sceneProgram.p);
+  // where the grid and the eye are
+  gl.uniform2f(u.uCell, cw, ch);
+  gl.uniform2f(u.uCenter, cx, cy);
+  gl.uniform1f(u.uScale, scale);
+  // the body: gaze, lids, pupil, spin
+  gl.uniform2f(u.uGaze, body.gaze[0], body.gaze[1]);
+  gl.uniform1f(u.uOpen, open);
+  gl.uniform1f(u.uWink, winkAmount(t));
+  gl.uniform1f(u.uPupil, body.pupil);
+  gl.uniform1f(u.uDizzy, dizziness());
+  gl.uniform1f(u.uSpin, body.spin);
+  // the second eye
+  gl.uniform2f(u.uGaze2, twin.gaze[0], twin.gaze[1]);
+  gl.uniform4f(u.uEye2, twin.pos[0], twin.pos[1], twin.size, twin.appear > .01 ? twin.appear : 0);
+  // transformations and the dream
+  gl.uniform1i(u.uAlt, mode.id);
+  gl.uniform1f(u.uAltMix, mode.mix);
+  if (mode.id === MODES.dream) gl.uniform4fv(u['uBoid[0]'], packBoids());
+  // time, colour and the sleepy Zs
+  gl.uniform1f(u.uTime, t);
+  gl.uniform1f(u.uFlicker, reduced ? 0 : 1);
+  gl.uniform3fv(u.uTint, tinted(colors.tint));
+  gl.uniform3fv(u.uIris, tinted(colors.iris));
+  gl.uniform4fv(u['uZ[0]'], packZs(t));
   gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
 
+// Pass 2: a glyph in every cell, drawn to the screen from the scene, the atlas and the text layer.
+function renderGlyphs() {
+  const u = glyphProgram.u;
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   gl.viewport(0, 0, W, H);
-  gl.useProgram(P2.p);
+  gl.useProgram(glyphProgram.p);
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, sceneTex);
   gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, atlasTex);
   gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, textTex);
-  gl.uniform1i(P2.u.uScene, 0);
-  gl.uniform1i(P2.u.uAtlas, 1);
-  gl.uniform1i(P2.u.uText, 2);
-  gl.uniform2f(P2.u.uCell, cw, ch);
-  gl.uniform2i(P2.u.uGrid, cols, rows);
-  gl.uniform1f(P2.u.uNR, atlas.nRamp);
-  gl.uniform1f(P2.u.uEdgeBase, atlas.edgeBase);
-  gl.uniform1f(P2.u.uTextBase, atlas.textBase);
-  gl.uniform1f(P2.u.uAtlasRows, atlas.rows);
-  gl.uniform3fv(P2.u.uBg, BG);
-  gl.uniform3fv(P2.u.uTextCol, c3(colors.tint));
+  gl.uniform1i(u.uScene, 0);
+  gl.uniform1i(u.uAtlas, 1);
+  gl.uniform1i(u.uText, 2);
+  gl.uniform2f(u.uCell, cw, ch);
+  gl.uniform2i(u.uGrid, cols, rows);
+  gl.uniform1f(u.uNR, atlas.nRamp);
+  gl.uniform1f(u.uEdgeBase, atlas.edgeBase);
+  gl.uniform1f(u.uTextBase, atlas.textBase);
+  gl.uniform1f(u.uAtlasRows, atlas.rows);
+  gl.uniform3fv(u.uBg, BG);
+  gl.uniform3fv(u.uTextCol, rgb01(colors.tint));
   gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
 
+let prev = now();
+function frame() {
+  const t = now(), dt = Math.min(t - prev, .05);   // after a pause (a hidden tab), take one short step
+  prev = t;
+  simulate(t, dt);
+  const open = face(t);
+  writeText(t, open);
+  renderScene(t, open);
+  renderGlyphs();
   requestAnimationFrame(frame);
 }
 
@@ -1471,20 +1577,22 @@ function openTerminal(open = term.classList.contains('closed'), {focus = true} =
 const isOpen = () => !term.classList.contains('closed');
 
 const COLOR_NAMES = {white: 0, grey: 0, gray: 0, red: 1, blue: 2, green: 3, amber: 4, orange: 4};
+// Try this: add a file of your own; ls lists it and cat shows it.
 const FILES = {
   'about.txt': 'Ulf Benjaminsson. Open source developer, and program coordinator for the\nGame Programming minor at Uppsala University, Sweden.\nThis page is one HTML file. View source; it is meant to be read.',
   'links.txt': ['github.com/ulfben', 'profiles.wordpress.org/ulfben', 'printables.com/@ulfben', '500px.com/p/ulfben'].join('\n'),
 };
+// Try this: add a command, like hi: () => 'hello!'. Each returns its output, or nothing.
 const COMMANDS = {
   help: () => 'help  ls  cat <file>  whoami  say <text>  iris <text>  sleep  wake  dream  color [name|rrggbb]  eye  ascii  mood  clear  exit\n...and any word the eye knows.',
   ls: arg => arg === 'secrets' ? 'nice try.' : Object.keys(FILES).join('  ') + '  secrets/',
   cat: arg => FILES[arg] ?? (arg === 'secrets' || arg === 'secrets/' ? 'cat: secrets: Is a directory' : `cat: ${arg || '?'}: No such file`),
   whoami: () => 'a visitor. it knows.',
-  say: arg => { window.eye.say(arg || '...'); },
-  iris: arg => { window.eye.iris(arg || undefined); },
-  sleep: () => { window.eye.sleep(); },
-  wake: () => { window.eye.wake(); },
-  dream: () => { window.eye.dream(); return 'sweet dreams. move the mouse slowly.'; },
+  say: arg => { say(arg || '...'); },
+  iris: arg => { showInIris(arg || undefined); },
+  sleep: () => { fallAsleep(now()); },
+  wake: () => { wake(now()); },
+  dream: () => { startDreaming(); return 'sweet dreams. move the mouse slowly.'; },
   color: arg => {
     if (!arg) { setPal(pal + 1); return; }
     const i = COLOR_NAMES[arg.toLowerCase()];
@@ -1502,7 +1610,7 @@ const COMMANDS = {
 COMMANDS.colour = COMMANDS.color;   // either spelling
 COMMANDS.reset = COMMANDS.eye;
 COMMANDS.quit = COMMANDS.exit;
-COMMANDS.twin = () => { window.eye.twin(); };
+COMMANDS.twin = () => { twin.on = !twin.on; };
 
 // Buttons for those without a keyboard. Most close the menu so the eye can be seen;
 // colour stays open so you can flick through.
@@ -1525,15 +1633,14 @@ bus.on('longpress', () => openTerminal(true, {focus: false}));
 canvas.addEventListener('pointerdown', e => { if (e.pointerType === 'touch' && isOpen()) openTerminal(false); });
 
 function run(line) {
-  const [cmd = '', ...rest] = line.trim().split(/\s+/), arg = rest.join(' ');
+  const {cmd, name, arg} = parseCommand(line);
   if (!cmd) return;
   cmdHistory.push(line); cmdAt = cmdHistory.length;
   print('> ' + line, 'cmd');
-  const name = cmd.toLowerCase();
-  const out = COMMANDS[name] ? COMMANDS[name](arg)
-            : CHEATS[name] ? (CHEATS[name](), 'ok.')
-            : `${cmd}: command not found`;
-  if (out) print(out);
+  const out = execute(name, arg);
+  if (out === undefined) print(`${cmd}: command not found`);
+  else if (out) print(out);
+  else if (!COMMANDS[name]) print('ok.');   // a code word did its thing
 }
 
 // Called first by the keydown handler; returns true when the terminal took the key.
@@ -1569,11 +1676,9 @@ function linkedCommands() {
 }
 function runLinked() {
   for (const line of linkedCommands()) {
-    const [cmd = '', ...rest] = line.trim().split(/\s+/), name = cmd.toLowerCase();
-    let out;
-    if (COMMANDS[name]) out = COMMANDS[name](rest.join(' '));
-    else if (CHEATS[name] && !isSequence(name)) CHEATS[name]();
-    else continue;
+    const {name, arg} = parseCommand(line);
+    const out = execute(name, arg);
+    if (out === undefined) continue;   // not something the eye knows: skip it
     if (mode.target) mode.until = Infinity;
     if (!out) continue;
     if (!out.includes('\n')) { say(out, {life: 4}); continue; }   // one line: the eye says it

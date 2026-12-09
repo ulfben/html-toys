@@ -27,7 +27,7 @@ Ulf's homepage (ulfbenjaminsson.com) plus a collection of small single-file web 
 - How features plug in, so the code stays flat instead of growing `if` chains:
   - **Gestures** are small objects in `GESTURES` with `sample(pointer)` / `tick(dt)`; they only `bus.emit()` named events (`circled`, `poke`, `input`, ...).
   - **Touch**: the `touch` gesture emits `swipe` (an arrow), `tap` and `longpress`. Swipes and taps feed the cheat buffer as `↑↓←→` and `•`, so codes work on phones; a long press on the background opens the terminal as a button menu (`CHIPS`) without focusing the input.
-  - **Behaviour** subscribes with `bus.on()` and changes `mood` (feelings 0..1 that fade on their own, see `MOOD_FADE`) or the eye's body state `E`.
+  - **Behaviour** subscribes with `bus.on()` and changes `mood` (feelings 0..1 that fade on their own, see `MOOD_FADE`) or the eye's body state `body`.
   - **`face()`** turns moods into the lid opening; the pupil and gaze read moods too.
   - **Text layer**: `text.put()` / `text.putAt()` draw real letters in the grid; it is cleared every frame (immediate mode), so features write each frame what they want shown. `say()` makes a fading caption.
   - **Cheat codes**: add an entry to `CHEATS` (`'word': () => ...`). Plain words fire when the word is finished (space, Enter or a short pause), so they don't trigger inside longer words; sequences with arrows `↑ ↓ ← →` or taps `•` fire instantly (`feedKey`).
