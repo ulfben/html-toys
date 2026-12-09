@@ -16,6 +16,7 @@
        hello. i see you too.
 
        things to try: poke it. circle it. leave it alone for a while.
+       or just type something. it reads, too.
 -->
 <html lang="en">
 <head>
@@ -161,10 +162,12 @@ void main(){ gl_Position = vec4(P[gl_VertexID], 0., 1.); }`;
 // Pass 1: evaluate the scene once per character cell -> small RGBA texture (rgb colour, a brightness)
 const FS_SCENE = `#version 300 es
 precision highp float;
-uniform vec2 uCell, uCenter, uGaze;
-uniform float uScale, uOpen, uPupil, uTime, uFlicker, uDizzy, uSpin;
+uniform vec2 uCell, uCenter, uGaze, uGaze2;
+uniform float uScale, uOpen, uPupil, uTime, uFlicker, uDizzy, uSpin, uWink, uAltMix;
+uniform int uAlt;     // alternative scene the grid dissolves into: 0 none, 1 HAL, 2 Mordor, 3 Sheikah
 uniform vec3 uTint, uIris;
 uniform vec4 uZ[4];   // sleepy Zs: xy position (eye units), z size, w alpha
+uniform vec4 uEye2;   // second eye: xy centre (eye units), z size, w how far it has appeared
 out vec4 o;
 
 float hash(vec2 p){ p = fract(p*vec2(123.34, 456.21)); p += dot(p, p+45.32); return fract(p.x*p.y); }
@@ -173,14 +176,16 @@ float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f);
 float seg(vec2 p, vec2 a, vec2 b){ vec2 pa = p - a, ba = b - a;
   return length(pa - ba*clamp(dot(pa, ba)/dot(ba, ba), 0., 1.)); }
 
-vec4 scene(vec2 p, vec2 cell){
+// One eye in its own units (half-width 1). wink closes it from one side.
+vec4 eye(vec2 p, vec2 gaze, float open, float wink, vec2 cell, bool halo){
   float ax = abs(p.x), y = p.y;
   float t = clamp(1. - ax*ax, 0., 1.);
   float tu = pow(t, .75), tl = pow(t, .9);
-  float topOpen = (.56 + .25*uGaze.y) * tu;          // upper lid rides up when looking up
-  float bot = (mix(-.27, -.38, uOpen) + .08*uGaze.y) * tl;
+  open *= 1. - wink*smoothstep(-.6, 1., p.x);
+  float topOpen = (.56 + .25*gaze.y) * tu;           // upper lid rides up when looking up
+  float bot = (mix(-.27, -.38, open) + .08*gaze.y) * tl;
   float closedLine = mix(bot, topOpen, .12);
-  float top = mix(closedLine, topOpen, uOpen);
+  float top = mix(closedLine, topOpen, open);
   vec3 col = uTint; float b = 0.;
 
   if (ax < 1. && y < top && y > bot) {
@@ -188,9 +193,9 @@ vec4 scene(vec2 p, vec2 cell){
     vec2 s = p*vec2(1., 1.6);
     b = .86 - .30*dot(s, s) - .07*noise(p*vec2(14., 20.));
     // iris, foreshortened along gaze direction (it sits on a sphere)
-    vec2 q = p - uGaze;
-    float g = length(uGaze);
-    if (g > 1e-4) { vec2 d = uGaze/g; q += d*dot(q, d)*(.9*g); }
+    vec2 q = p - gaze;
+    float g = length(gaze);
+    if (g > 1e-4) { vec2 d = gaze/g; q += d*dot(q, d)*(.9*g); }
     float r = length(q), ri = .34;
     if (r < ri) {
       float ang = atan(q.y, q.x);
@@ -205,7 +210,7 @@ vec4 scene(vec2 p, vec2 cell){
       b = mix(ib, sb, uDizzy); col = uIris;
     }
     // corneal highlights
-    vec2 hc = uGaze*1.05;
+    vec2 hc = gaze*1.05;
     vec2 hq = abs(p - hc - vec2(.11, .12));
     if (max(hq.x, hq.y*1.3) < .065) { b = 1.; col = vec3(1.); }
     if (length(p - hc - vec2(-.07, -.10)) < .022) { b = max(b, .75); col = vec3(1.); }
@@ -215,23 +220,97 @@ vec4 scene(vec2 p, vec2 cell){
   } else {
     if (ax < 1.05) {
       b = max(b, .75*smoothstep(.05, 0., abs(y - top))*smoothstep(1.05, .8, ax));    // lash line
-      float crease = top + .17*tu*uOpen + .03;
+      float crease = top + .17*tu*open + .03;
       b = max(b, .32*smoothstep(.025, 0., abs(y - crease))*smoothstep(.95, .5, ax)*step(.25, noise(p*9.)));
       b = max(b, .35*smoothstep(.035, 0., abs(y - bot))*smoothstep(1., .7, ax));     // lower rim
     }
-    // sparse speckle halo
-    float rr = length(p*vec2(.85, 1.55));
-    float halo = smoothstep(1.25, .92, rr);
-    if (hash(cell*.71 + 3.1) > 1. - .18*halo) b = max(b, .12 + .2*hash(cell + 9.));
+    if (halo) {   // sparse speckle halo
+      float rr = length(p*vec2(.85, 1.55));
+      float h = smoothstep(1.25, .92, rr);
+      if (hash(cell*.71 + 3.1) > 1. - .18*h) b = max(b, .12 + .2*hash(cell + 9.));
+    }
   }
   return vec4(col, b);
+}
+
+// "hal": a red camera lens in a metal bezel.
+vec4 hal(vec2 p){
+  float r = length(p);
+  vec3 red = vec3(1., .16, .1);
+  if (r > .66) return vec4(red, 0.);
+  if (r > .58) {   // brushed metal bezel
+    float m = .55 + .25*noise(vec2(atan(p.y, p.x)*20., r*40.));
+    return vec4(vec3(.8, .82, .86), m*smoothstep(.66, .63, r)*smoothstep(.58, .6, r));
+  }
+  if (r > .54) return vec4(red, .04);
+  vec3 col = mix(red, vec3(1., .85, .4), smoothstep(.12, 0., r));
+  float rings = .08*step(.9, fract(r*9.));            // faint reflections in the glass
+  float b = .06 + .9*exp(-r*5.5) + rings;
+  if (length(p - vec2(-.2, .22)) < .05) { b = .9; col = vec3(1.); }
+  return vec4(col, clamp(b, 0., 1.));
+}
+
+// "mordor": a lidless eye of fire with a slit pupil.
+vec4 mordor(vec2 p){
+  float tt = uTime * (.2 + .8*uFlicker);
+  float ax = abs(p.x);
+  float lid = .42 * pow(clamp(1. - ax*ax, 0., 1.), .8);
+  float inside = lid - abs(p.y);
+  vec3 yellow = vec3(1., .85, .35), orange = vec3(1., .45, .08), red = vec3(.9, .15, .05);
+  if (inside > 0. && ax < 1.) {
+    float n = noise(p*vec2(6., 9.) + vec2(0., -tt*2.));
+    vec3 col = mix(yellow, orange, smoothstep(0., .6, length(p*vec2(1., 1.6))));
+    float b = .5 + .4*n;
+    float w = .06 * (1. - (p.y/.42)*(p.y/.42));       // the slit follows the gaze sideways
+    float sx = abs(p.x - uGaze.x*1.2);
+    if (sx < w) b = .02; else if (sx < w + .05) b *= .5;
+    return vec4(col, b);
+  }
+  // flames licking up from the rim
+  float d = -inside;
+  float f = .8*noise(vec2(p.x*4., p.y*3. - tt*3.)) + .4*noise(vec2(p.x*9., p.y*7. - tt*5.));
+  float flame = smoothstep(.2, .9, f - d*(p.y > 0. ? 1.6 : 3.2)) * step(ax, 1.25);
+  return vec4(mix(red, orange, flame), flame*.85);
+}
+
+// "sheikah": an ASCII remix of the Sheikah eye: lids, iris, three lashes and a teardrop.
+vec4 sheikah(vec2 p){
+  float d = 1e3, fill = 0., ax = abs(p.x);
+  if (ax < .8) {
+    float k = 1. - ax*ax/.64;
+    d = min(d, abs(p.y - .3*k));        // upper lid
+    d = min(d, abs(p.y + .2*k));        // lower lid
+  }
+  float r = length(p - vec2(uGaze.x*.25, .03));
+  d = min(d, abs(r - .19));             // iris ring
+  if (r < .08) fill = 1.;               // pupil
+  d = min(d, seg(p, vec2(0., .34), vec2(0., .62)));         // lashes
+  d = min(d, seg(p, vec2(-.27, .29), vec2(-.42, .52)));
+  d = min(d, seg(p, vec2(.27, .29), vec2(.42, .52)));
+  vec2 tq = p - vec2(0., -.56);                             // teardrop
+  float drop = length(tq) - .09;
+  if (tq.y > 0. && tq.y < .24) drop = min(drop, ax - .09*(1. - tq.y/.24));
+  if (drop < 0.) fill = 1.;
+  float b = max(fill*.85, smoothstep(.05, .02, d)*.9) * (.8 + .2*sin(uTime*2.));
+  return vec4(vec3(.45, .8, 1.), b);
 }
 
 void main(){
   vec2 cell = floor(gl_FragCoord.xy);
   vec2 p0 = ((cell + .5)*uCell - uCenter) / uScale;
   vec2 p = p0 + vec2(sin(uTime*5.), cos(uTime*3.7)) * .035 * uDizzy;   // woozy sway
-  vec4 s = scene(p, cell);
+  vec4 s = eye(p, uGaze, uOpen, uWink, cell, true);
+  if (uEye2.w > 0.) {
+    vec4 s2 = eye((p - uEye2.xy)/uEye2.z, uGaze2, uOpen*uEye2.w, 0., cell, false);
+    if (s2.a > s.a) s = s2;
+  }
+  // dissolve into an alternative scene: each cell flips at its own moment, with a scramble at the edge
+  if (uAlt > 0 && uAltMix > 0.) {
+    vec4 alt = uAlt == 1 ? hal(p0) : uAlt == 2 ? mordor(p0) : sheikah(p0);
+    float h = hash(cell*1.37 + 4.2);
+    if (h < uAltMix) s = alt;
+    else if (h < uAltMix + .08) s.a = .7*hash(cell + floor(uTime*20.));
+  }
   float b = s.a;
   b += (hash(cell + floor(uTime*7.)) - .5) * .07 * uFlicker * step(.05, b);
   // Zs are drawn as shapes, so the ASCII pass turns them into glyphs like everything else
@@ -722,7 +801,7 @@ function face(t) {
    Typed sequences map to actions. Features add their own entries.
    ===================================================================== */
 const CHEATS = {};   // typed sequence -> function
-const KEY_NAMES = {ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→'};
+const KEY_NAMES = {ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Escape: '⎋'};
 let typed = '';
 function feedKey(key) {
   const k = KEY_NAMES[key] || (key.length === 1 ? key.toLowerCase() : '');
@@ -733,7 +812,7 @@ function feedKey(key) {
 
 // For the curious, and for testing: try eye.help() in the console.
 window.eye = {
-  help() { console.log('eye.sleep()  eye.wake()  eye.poke()  eye.spin(dir)  eye.say(text)  eye.iris(text)  eye.ascii()  eye.mood'); },
+  help() { console.log('eye.sleep()  eye.wake()  eye.poke()  eye.spin(dir)  eye.say(text)  eye.iris(text)  eye.ascii()  eye.mode(name)  eye.twin()  eye.mood'); },
   sleep() { fallAsleep(now()); },
   wake() { wake(now()); },
   poke() { bus.emit('poke', {x: rnd(-.3, .3), y: rnd(-.1, .1), t: now()}); },
@@ -836,7 +915,62 @@ Object.assign(window.eye, {
 });
 
 /* =====================================================================
-   13. Render loop
+   13. Codes and transformations
+   Typed words change the eye. Transformations are alternative scenes in
+   the shader; the grid dissolves into them and back.
+   ===================================================================== */
+// "hello": a wink. "boo": a fright.
+let winkStart = -9;
+const winkAmount = t => { const e = (t - winkStart) / .7; return e > 0 && e < 1 ? Math.sin(Math.PI * e) : 0; };
+CHEATS.hello = () => { winkStart = now(); say('hi.', {life: 1.6}); };
+CHEATS.boo = () => bus.emit('shaken', now());
+
+// The Konami code opens a second, smaller eye beside the first.
+const twin = {on: false, appear: 0, gaze: [0, 0], pos: [1.3, .3], size: .36};
+CHEATS['↑↑↓↓←→←→ba'] = () => { twin.on = !twin.on; };
+function updateTwin(t, dt) {
+  twin.appear = approach(twin.appear, twin.on ? 1 : 0, twin.on ? 1.2 : 4, dt);
+  const roomX = W / 2 / scale - .45;                         // beside the big eye, or above it on narrow screens
+  twin.pos = roomX >= 1.25 ? [Math.min(1.3, roomX), .32] : [.45, .95];
+  const v = pointer.eye && tracking(t)
+    ? gazeFor([(pointer.eye[0] - twin.pos[0]) / twin.size, (pointer.eye[1] - twin.pos[1]) / twin.size])
+    : E.gaze;
+  twin.gaze[0] = approach(twin.gaze[0], v[0], 20, dt);       // a touch slower than the big one
+  twin.gaze[1] = approach(twin.gaze[1], v[1], 20, dt);
+}
+
+// Transformations. Each lasts a while, or until Escape.
+const MODES = {hal: 1, mordor: 2, sheikah: 3};
+const mode = {id: 0, target: 0, mix: 0, until: 0, lastLine: -99};
+function setMode(name) { mode.target = MODES[name] || 0; mode.until = now() + 20; }
+for (const name in MODES) CHEATS[name] = () => setMode(mode.target === MODES[name] ? null : name);
+function updateMode(t, dt) {
+  if (mode.target && t > mode.until) mode.target = 0;
+  if (mode.id !== mode.target) {             // dissolve out of the old scene before switching
+    mode.mix = approach(mode.mix, 0, 3, dt);
+    if (mode.mix < .02) { mode.mix = 0; mode.id = mode.target; }
+  } else mode.mix = approach(mode.mix, mode.id ? 1 : 0, 1.5, dt);
+}
+
+// You can't close HAL.
+const SORRY = "I'm sorry, Dave. I'm afraid I can't do that.";
+function halRefuses(t) {
+  if (mode.target !== MODES.hal || t - mode.lastLine < 4) return false;
+  mode.lastLine = t; mode.until = t + 20;
+  say(SORRY, {life: 3.5});
+  return true;
+}
+bus.on('poke', ({t}) => halRefuses(t));
+bus.on('hold', t => halRefuses(t));
+CHEATS['⎋'] = () => { if (!halRefuses(now())) mode.target = 0; };   // Escape: leave a transformation
+
+Object.assign(window.eye, {
+  mode(name) { setMode(name); },
+  twin(on = !twin.on) { twin.on = on; },
+});
+
+/* =====================================================================
+   14. Render loop
    ===================================================================== */
 const BG = [7 / 255, 8 / 255, 11 / 255];
 const c3 = a => a.map(v => v / 255);
@@ -857,6 +991,8 @@ let prev = now();
 function frame() {
   const t = now(), dt = Math.min(t - prev, .05); prev = t;
   update(t, dt);
+  updateTwin(t, dt);
+  updateMode(t, dt);
   const open = face(t);
   const seasick = .6 * dizziness(), cross = .35 * smoothstep(.4, 1, mood.annoyance);
   const tinted = a => c3(a.map((v, i) => {   // a little green when dizzy, a little red when annoyed
@@ -875,6 +1011,11 @@ function frame() {
   gl.uniform2f(P1.u.uCell, cw, ch);
   gl.uniform2f(P1.u.uCenter, cx, cy);
   gl.uniform2f(P1.u.uGaze, E.gaze[0], E.gaze[1]);
+  gl.uniform2f(P1.u.uGaze2, twin.gaze[0], twin.gaze[1]);
+  gl.uniform4f(P1.u.uEye2, twin.pos[0], twin.pos[1], twin.size, twin.appear > .01 ? twin.appear : 0);
+  gl.uniform1f(P1.u.uWink, winkAmount(t));
+  gl.uniform1i(P1.u.uAlt, mode.id);
+  gl.uniform1f(P1.u.uAltMix, mode.mix);
   gl.uniform1f(P1.u.uScale, scale);
   gl.uniform1f(P1.u.uOpen, open);
   gl.uniform1f(P1.u.uPupil, E.pupil);
@@ -910,7 +1051,7 @@ function frame() {
 }
 
 /* =====================================================================
-   14. Card and keys
+   15. Card and keys
    ===================================================================== */
 function toggleCard(force) {
   const hide = force ?? !card.classList.contains('hidden');
