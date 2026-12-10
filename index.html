@@ -972,6 +972,7 @@ document.addEventListener('visibilitychange', () => {
   if (t - hiddenAt > 8) {
     sleep.asleep = false; sleep.level = 0; sleep.lastInput = t;
     feel('fear', 1); blink(t);
+    if (dreaming()) mode.target = 0;   // startled awake: the dream (section 17) is over too
   }
 });
 
