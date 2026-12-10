@@ -18,6 +18,7 @@
        things to try: poke it. circle it. leave it alone for a while.
        or just type something. it reads, too.
        and links can speak for you: ulfbenjaminsson.com/#mordor
+       curious how it's drawn? type debug.
 -->
 <html lang="en">
 <head>
@@ -154,14 +155,18 @@ const canvas = document.getElementById('c');
 const card = document.getElementById('card');
 const showBtn = document.getElementById('show');
 const gl = canvas.getContext('webgl2', {antialias: false, alpha: false});
-if (!gl) { canvas.remove(); return; }
+if (!gl) { canvas.remove(); return; }   // no WebGL2: no eye, but the card and its links still work
 
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const now = () => performance.now() / 1000;
 const TAU = Math.PI * 2;
 const rnd = (a, b) => a + Math.random() * (b - a);
 const clamp01 = v => Math.max(0, Math.min(1, v));
+// 0 below a, 1 above b, and an S-curve in between: the soft edge behind nearly every shape here.
 const smoothstep = (a, b, v) => { const x = clamp01((v - a) / (b - a)); return x * x * (3 - 2 * x); };
+// Moves cur part of the way to target. The share depends on dt, so the motion looks the same at
+// 30 or 144 frames a second; a higher rate is snappier (most of the way in about 2/rate seconds).
+// Nearly everything that moves on this page, from the gaze to the lids, moves with this.
 const approach = (cur, target, rate, dt) => cur + (target - cur) * (1 - Math.exp(-dt * rate));
 
 /* =====================================================================
@@ -169,14 +174,15 @@ const approach = (cur, target, rate, dt) => cur + (target - cur) * (1 - Math.exp
    One texture holding every character the renderer can draw, in a grid:
    [ density ramp | 4 edge glyphs | printable ASCII for the text layer ]
    ===================================================================== */
-const ATLAS_COLS = 16, GW = 48, GH = 84;
+const ATLAS_COLS = 16, GW = 48, GH = 84;   // glyphs per atlas row; each glyph drawn big, then mipmapped down
 const EDGES = ['-', '/', '|', '\\'];
 const DEFAULT_CHARS = " .'`,-:;~^\"=+*!ilcvoxzunXYOQ0#%&@$B8M";
 // Try this: give DEFAULT_CHARS your own characters, like ' .oO@'. They're sorted by ink, so any order works.
 const PRINTABLE = Array.from({length: 95}, (_, i) => String.fromCharCode(32 + i));
 const GLYPH_FONT = `600 ${Math.round(GH * 0.74)}px ui-monospace,SFMono-Regular,Consolas,Menlo,monospace`;
 
-// Measure how much ink each candidate uses and pick ~18 evenly spaced in density.
+// Every system has a different monospace font, so the ramp is chosen here, when the page loads:
+// draw each candidate, count its ink, and keep ~18 whose ink steps up evenly from blank to dense.
 function pickRamp(candidates, n = 18) {
   const m = document.createElement('canvas'); m.width = GW; m.height = GH;
   const x = m.getContext('2d', {willReadFrequently: true});
@@ -213,7 +219,14 @@ function buildAtlas(candidates) {
 
 /* =====================================================================
    3. Shaders
+   Why two passes: the scene (lids, iris texture, flames) is costly to
+   work out, so pass 1 does it once per character cell, into a texture
+   only cols x rows big. Pass 2 runs for every pixel on screen, but only
+   looks things up: which cell am I in, which glyph does it get, and is
+   this pixel of the glyph ink or paper.
    ===================================================================== */
+// One triangle big enough to cover the whole screen; the GPU clips what hangs over the edges.
+// No vertex buffer needed: the three corners come from gl_VertexID.
 const VS = `#version 300 es
 const vec2 P[3] = vec2[3](vec2(-1,-1), vec2(3,-1), vec2(-1,3));
 void main(){ gl_Position = vec4(P[gl_VertexID], 0., 1.); }`;
@@ -230,17 +243,21 @@ uniform vec4 uZ[4];   // sleepy Zs: xy position (eye units), z size, w alpha
 uniform vec4 uEye2;   // second eye: xy centre (eye units), z size, w how far it has appeared
 out vec4 o;
 
+// hash: a repeatable random number for any point. noise: smooth randomness, made by blending
+// the hashes of the surrounding grid corners; it gives the iris fibres, the flames, the sclera.
+// seg: the distance from p to the line from a to b, for drawing strokes (lashes, Zs).
 float hash(vec2 p){ p = fract(p*vec2(123.34, 456.21)); p += dot(p, p+45.32); return fract(p.x*p.y); }
 float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f);
   return mix(mix(hash(i), hash(i+vec2(1,0)), f.x), mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), f.x), f.y); }
 float seg(vec2 p, vec2 a, vec2 b){ vec2 pa = p - a, ba = b - a;
   return length(pa - ba*clamp(dot(pa, ba)/dot(ba, ba), 0., 1.)); }
 
-// One eye in its own units (half-width 1). wink closes it from one side.
+// One eye in its own units (half-width 1). Returns colour and brightness at p.
+// open: how far the lids are apart. wink: closes it from one side.
 vec4 eye(vec2 p, vec2 gaze, float open, float wink, vec2 cell, bool halo){
   float ax = abs(p.x), y = p.y;
-  float t = clamp(1. - ax*ax, 0., 1.);
-  float tu = pow(t, .75), tl = pow(t, .9);
+  float t = clamp(1. - ax*ax, 0., 1.);   // 1 in the middle, 0 at the corners: the almond shape
+  float tu = pow(t, .75), tl = pow(t, .9);   // the upper lid a little rounder than the lower
   open *= 1. - wink*smoothstep(-.6, 1., p.x);
   float topOpen = (.56 + .25*gaze.y) * tu;           // upper lid rides up when looking up
   float bot = (mix(-.27, -.38, open) + .08*gaze.y) * tl;
@@ -256,7 +273,7 @@ vec4 eye(vec2 p, vec2 gaze, float open, float wink, vec2 cell, bool halo){
     vec2 q = p - gaze;
     float g = length(gaze);
     if (g > 1e-4) { vec2 d = gaze/g; q += d*dot(q, d)*(.9*g); }
-    float r = length(q), ri = .34;
+    float r = length(q), ri = .34;   // try this: ri = .45 for a big, doe-eyed iris
     if (r < ri) {
       float ang = atan(q.y, q.x);
       float st = .6*noise(vec2(ang*7., r*5.)) + .4*noise(vec2(ang*19., r*11.));
@@ -287,6 +304,7 @@ vec4 eye(vec2 p, vec2 gaze, float open, float wink, vec2 cell, bool halo){
     if (halo) {   // sparse speckle halo
       float rr = length(p*vec2(.85, 1.55));
       float h = smoothstep(1.25, .92, rr);
+      // try this: .18 -> .5 for a thick cloud of speckles
       if (hash(cell*.71 + 3.1) > 1. - .18*h) b = max(b, .12 + .2*hash(cell + 9.));
     }
   }
@@ -316,6 +334,7 @@ vec4 mordor(vec2 p){
   float ax = abs(p.x);
   float lid = .42 * pow(clamp(1. - ax*ax, 0., 1.), .8);
   float inside = lid - abs(p.y);
+  // try this: swap these for blues, for a cold fire
   vec3 yellow = vec3(1., .85, .35), orange = vec3(1., .45, .08), red = vec3(.9, .15, .05);
   if (inside > 0. && ax < 1.) {
     float n = noise(p*vec2(6., 9.) + vec2(0., -tt*2.));
@@ -351,8 +370,8 @@ vec4 sheikah(vec2 p){
   float drop = length(tq) - .09;
   if (tq.y > 0. && tq.y < .24) drop = min(drop, ax - .09*(1. - tq.y/.24));
   if (drop < 0.) fill = 1.;
-  float b = max(fill*.85, smoothstep(.05, .02, d)*.9) * (.8 + .2*sin(uTime*2.));
-  return vec4(vec3(.45, .8, 1.), b);
+  float b = max(fill*.85, smoothstep(.05, .02, d)*.9) * (.8 + .2*sin(uTime*2.));   // a slow pulse
+  return vec4(vec3(.45, .8, 1.), b);   // try this: vec3(1., .3, .2) for the red version
 }
 
 // The dream: a flock of little arrows with fading wakes, over a slow drift of faint stars.
@@ -366,8 +385,11 @@ vec4 dream(vec2 p, vec2 cell){
     if (dot(d, d) > .25 || sp < 1e-4) continue;          // cheap reject: farther than 0.5
     vec2 f = v/sp;
     float along = dot(d, f), side = abs(f.x*d.y - f.y*d.x);
-    if (along < .1 && along > -.08 && side < .07*(.1 - along)/.18) b = max(b, .7 + .3*smoothstep(-.08, .1, along));    // the arrowhead, brightest at the tip
-    else if (along < 0. && along > -.45 && side < .018) b = max(b, .45*(1. + along/.45));   // its wake
+    // along: how far ahead of the boid this cell is; side: how far off its line of flight
+    bool head = along < .1 && along > -.08 && side < .07*(.1 - along)/.18;   // a triangle, narrowing to the tip
+    bool wake = along < 0. && along > -.45 && side < .018;                    // a thin line trailing behind
+    if (head) b = max(b, .7 + .3*smoothstep(-.08, .1, along));   // brightest at the tip
+    else if (wake) b = max(b, .45*(1. + along/.45));              // fading with distance
   }
   return vec4(uTint, b);
 }
@@ -389,6 +411,7 @@ void main(){
     else if (h < uAltMix + .08) s.a = .7*hash(cell + floor(uTime*20.));
   }
   float b = s.a;
+  // a faint shimmer, re-rolled 7 times a second, like an old screen (off with reduced motion)
   b += (hash(cell + floor(uTime*7.)) - .5) * .07 * uFlicker * step(.05, b);
   // Zs are drawn as shapes, so the ASCII pass turns them into glyphs like everything else
   for (int i = 0; i < 4; i++) {
@@ -409,7 +432,7 @@ precision highp float;
 uniform sampler2D uScene, uAtlas, uText;
 uniform vec2 uCell;
 uniform ivec2 uGrid;
-uniform float uNR, uEdgeBase, uTextBase, uAtlasRows;
+uniform float uNR, uEdgeBase, uTextBase, uAtlasRows, uDebug;
 uniform vec3 uBg, uTextCol;
 out vec4 o;
 const float AC = ${ATLAS_COLS}.;
@@ -417,12 +440,17 @@ float B(ivec2 c){ return texelFetch(uScene, clamp(c, ivec2(0), uGrid - 1), 0).a;
 void main(){
   vec2 f = gl_FragCoord.xy / uCell;
   ivec2 c = clamp(ivec2(floor(f)), ivec2(0), uGrid - 1);
-  vec2 lc = fract(f);
+  vec2 lc = fract(f);                                     // where in its cell this pixel is, 0..1
   vec4 s = texelFetch(uScene, c, 0);
   float b = s.a;
+  // g: how fast brightness changes across this cell, from its four neighbours
   vec2 g = vec2(B(c + ivec2(1,0)) - B(c - ivec2(1,0)), B(c + ivec2(0,1)) - B(c - ivec2(0,1)));
+  // pick from the ramp by brightness; pow(.85) nudges mid tones towards denser glyphs
   float idx = floor(pow(b, .85) * (uNR - 1.) + .5);
   float lum = b;
+  // Along a strong edge a line that follows the edge reads better than a density glyph.
+  // g points across the edge, so a quarter turn gives the edge's direction, rounded to
+  // the nearest of the four line glyphs. Try this: .5 -> .2 for edges everywhere.
   if (length(g) > .5 && b > .1 && b < .85) {
     vec2 gp = g / uCell;                                  // gradient in pixel space
     float a = mod(atan(gp.y, gp.x) + 1.5707963, 3.14159265);
@@ -431,11 +459,15 @@ void main(){
   }
   vec3 col = s.rgb * (.3 + .8 * lum);
   vec2 tx = texelFetch(uText, c, 0).rg;                   // r: character code, g: alpha
+  if (uDebug > 0. && tx.g == 0.) { o = vec4(uBg + s.rgb*b, 1.); return; }   // eye.debug(): pass 1 as it is, one block per cell
   if (tx.g > 0.) {
     idx = uTextBase + floor(tx.r * 255. + .5) - 32.;
     col = uTextCol * (.25 + .75 * tx.g);
   }
   vec2 uv = vec2((mod(idx, AC) + lc.x) / AC, 1. - (floor(idx / AC) + 1. - lc.y) / uAtlasRows);
+  // textureGrad tells the GPU how small a glyph is on screen, so it reads the right mipmap and
+  // letters stay crisp. Plain texture() would see the jump between cells as a huge change
+  // and blur every glyph's edge.
   float ink = textureGrad(uAtlas, uv, vec2(1. / (uCell.x * AC), 0.), vec2(0., 1. / (uCell.y * uAtlasRows))).r;
   o = vec4(uBg + col * ink, 1.);
 }`;
@@ -454,13 +486,14 @@ function program(fs) {
   gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
   gl.linkProgram(p);
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  // look up every uniform once, by name, so the render loop can simply write u.uTime and friends
   const u = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
   for (let i = 0; i < n; i++) { const nm = gl.getActiveUniform(p, i).name; u[nm] = gl.getUniformLocation(p, nm); }
   return {p, u};
 }
 const sceneProgram = program(FS_SCENE), glyphProgram = program(FS_ASCII);
 gl.bindVertexArray(gl.createVertexArray());
-gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);   // the text layer's rows can be any width, not just multiples of 4 bytes
 
 function makeTexture(filter) {
   const t = gl.createTexture();
@@ -474,7 +507,7 @@ function makeTexture(filter) {
 const atlasTex = makeTexture(gl.LINEAR_MIPMAP_LINEAR);
 const sceneTex = makeTexture(gl.NEAREST);
 const textTex = makeTexture(gl.NEAREST);
-const fbo = gl.createFramebuffer();
+const fbo = gl.createFramebuffer();   // lets pass 1 draw into sceneTex instead of onto the screen
 
 let atlas;
 function setCharset(chars) {   // build the atlas from these characters and hand it to the GPU
@@ -753,6 +786,7 @@ const mood = {suspicion: 0, annoyance: 0, fear: 0, dizzy: 0};
 const MOOD_FADE = {suspicion: .4, annoyance: .08, fear: 1.5, dizzy: .25};   // per second
 // Try this: annoyance: 0 and it never forgives a poke; fear: .1 and it stays jumpy for ages.
 function feel(name, amount) { mood[name] = clamp01(mood[name] + amount); }
+// Each feeling loses the same share every second, so a strong one drains fast at first, then slowly.
 function fadeMoods(dt) { for (const k in mood) mood[k] *= Math.exp(-dt * MOOD_FADE[k]); }
 const dizziness = () => smoothstep(.15, .45, mood.dizzy);
 
@@ -1023,7 +1057,7 @@ function execute(name, arg = '') {
 window.eye = {
   help() {
     console.log('eye.sleep()  eye.wake()  eye.poke()  eye.spin(dir)  eye.say(text)  eye.iris(text)');
-    console.log('eye.ascii()  eye.mode(name)  eye.twin()  eye.dream()  eye.mood');
+    console.log('eye.ascii()  eye.mode(name)  eye.twin()  eye.dream()  eye.debug()  eye.mood');
     console.log('...or press ~ for a terminal.');
   },
   sleep() { fallAsleep(now()); },
@@ -1532,10 +1566,19 @@ function renderGlyphs() {
   gl.uniform1f(u.uEdgeBase, atlas.edgeBase);
   gl.uniform1f(u.uTextBase, atlas.textBase);
   gl.uniform1f(u.uAtlasRows, atlas.rows);
+  gl.uniform1f(u.uDebug, showScene ? 1 : 0);
   gl.uniform3fv(u.uBg, BG);
   gl.uniform3fv(u.uTextCol, rgb01(colors.tint));
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
+
+// eye.debug() shows pass 1 as it is: one flat block of colour per cell, no glyphs. The whole
+// trick of the page in one look. Call it again to switch back.
+let showScene = false;
+Object.assign(window.eye, {
+  debug(on = !showScene) { showScene = on; return on ? 'pass 1 only: one block per cell' : 'glyphs again'; },
+});
+CHEATS.debug = () => { say(window.eye.debug(), {life: 2.5}); };   // typing it on the page works too
 
 let prev = now();
 function frame() {
@@ -1584,7 +1627,7 @@ const FILES = {
 };
 // Try this: add a command, like hi: () => 'hello!'. Each returns its output, or nothing.
 const COMMANDS = {
-  help: () => 'help  ls  cat <file>  whoami  say <text>  iris <text>  sleep  wake  dream  color [name|rrggbb]  eye  ascii  mood  clear  exit\n...and any word the eye knows.',
+  help: () => 'help  ls  cat <file>  whoami  say <text>  iris <text>  sleep  wake  dream  color [name|rrggbb]  eye  ascii  debug  mood  clear  exit\n...and any word the eye knows.',
   ls: arg => arg === 'secrets' ? 'nice try.' : Object.keys(FILES).join('  ') + '  secrets/',
   cat: arg => FILES[arg] ?? (arg === 'secrets' || arg === 'secrets/' ? 'cat: secrets: Is a directory' : `cat: ${arg || '?'}: No such file`),
   whoami: () => 'a visitor. it knows.',
@@ -1601,6 +1644,7 @@ const COMMANDS = {
   },
   eye: () => { CHEATS.eye(); },
   ascii: () => asciiSnapshot(),
+  debug: () => window.eye.debug(),
   mood: () => Object.entries(window.eye.mood).map(([k, v]) => `${k}: ${typeof v === 'number' ? v.toFixed(2) : v}`).join('\n'),
   clear: () => { termOut.textContent = ''; },
   exit: () => { openTerminal(false); },
