@@ -1071,7 +1071,7 @@ window.eye = {
 /* =====================================================================
    12. Messages
    Words hidden in the render, for people who look closely: phrases in
-   the iris, words that surface while it sleeps, and now and then my name.
+   the iris, and words that surface while it sleeps.
    ===================================================================== */
 const pick = list => list[Math.floor(Math.random() * list.length)];
 
@@ -1127,23 +1127,6 @@ function drawSleepWords(t) {
   if (sleep.peek > .1) return;   // it's watching you, not dreaming
   for (const w of sleepWords) text.putAt(w.x, w.y, w.str, .45 * Math.min(1, (t - w.born) / 2.5));
 }
-
-// Now and then the speckles around the eye spell my name for a few seconds.
-// Typing "ulf" calls it up, and puts the name in the iris too.
-const signature = {next: rnd(30, 60), at: null, x: 0, y: 0};
-function showSignature(t) {
-  let a; do a = rnd(0, TAU); while (!clearOfZs(a));
-  const [x, y] = haloPoint(a, rnd(1.02, 1.2));
-  Object.assign(signature, {at: t, x, y, next: t + rnd(40, 90)});
-}
-function drawSignature(t) {
-  if (t > signature.next && !sleep.asleep && !mode.id) showSignature(t);   // not mid-transformation (section 16)
-  if (signature.at === null) return;
-  const age = t - signature.at;
-  if (age > 5) { signature.at = null; return; }
-  text.putAt(signature.x, signature.y, 'ulf', .55 * Math.min(1, age / 1.2, (5 - age) / 1.2));
-}
-CHEATS.ulf = () => { showSignature(now()); showInIris('ulf'); };
 
 Object.assign(window.eye, {
   iris(phrase) { showInIris(phrase); },
@@ -1262,7 +1245,6 @@ function readingTarget(t) {
 function drawMessages(t, open) {
   updateSleepWords(t);
   drawSleepWords(t);
-  drawSignature(t);
   updateLine(t);
   drawLine(t);
   drawIrisText(t, open);
@@ -1613,7 +1595,7 @@ function print(str, cls) {
 function openTerminal(open = term.classList.contains('closed'), {focus = true} = {}) {
   term.classList.toggle('closed', !open);
   if (open) {
-    if (!termOut.childElementCount) print("the eye is listening. type 'help', or tap a button.");
+    if (!termOut.childElementCount) print("the eye can read. type 'help', or tap a button.");
     if (focus) termIn.focus();
   } else if (term.contains(document.activeElement)) document.activeElement.blur();   // hand the keys back to the page
 }
@@ -1658,12 +1640,14 @@ COMMANDS.twin = () => { twin.on = !twin.on; };
 
 // Buttons for those without a keyboard. Most close the menu so the eye can be seen;
 // colour stays open so you can flick through.
-const CHIPS = ['type', 'hello', 'sleep', 'dream', 'twin', 'color', 'ulf', 'hal', 'mordor', 'sheikah', 'eye', 'close'];
+const CHIPS = ['type', 'hello', 'sleep', 'dream', 'twin', 'color', 'hal', 'mordor', 'sheikah', 'eye', 'close'];
 const KEEP_OPEN = ['color'];
+const TOUCH_ONLY = ['type'];   // a keyboard can type straight onto the page
 const termChips = document.getElementById('term-chips');
 for (const name of CHIPS) {
   const b = document.createElement('button');
   b.textContent = name;
+  if (TOUCH_ONLY.includes(name)) b.className = 'touch';   // hidden by the CSS unless the screen is touch
   b.onclick = () => {
     if (name === 'close') { openTerminal(false); return; }
     if (name === 'type') { openTerminal(false); startTyping(); return; }

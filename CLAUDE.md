@@ -26,7 +26,7 @@ Ulf's homepage (ulfbenjaminsson.com) plus a collection of small single-file web 
 - The source is meant to be read by students: comments say what and why, not how; tuning numbers live in named tables near the top of their section. Comments starting with "Try this" point at safe things to tinker with; add them beside new tuning knobs.
 - How features plug in, so the code stays flat instead of growing `if` chains:
   - **Gestures** are small objects in `GESTURES` with `sample(pointer)` / `tick(dt)`; they only `bus.emit()` named events (`circled`, `poke`, `input`, ...).
-  - **Touch**: the `touch` gesture emits `swipe` (an arrow), `tap` and `longpress`. Swipes and taps feed the cheat buffer as `↑↓←→` and `•`, so codes work on phones; a long press on the background opens the terminal as a button menu (`CHIPS`) without focusing the input.
+  - **Touch**: the `touch` gesture emits `swipe` (an arrow), `tap` and `longpress`. Swipes and taps feed the cheat buffer as `↑↓←→` and `•`, so codes work on phones; a long press on the background opens the terminal as a button menu (`CHIPS`) without focusing the input. Buttons in `TOUCH_ONLY` (like `type`, which opens the phone keyboard) only show on touch screens.
   - **Behaviour** subscribes with `bus.on()` and changes `mood` (feelings 0..1 that fade on their own, see `MOOD_FADE`) or the eye's body state `body`.
   - **`face()`** turns moods into the lid opening; the pupil and gaze read moods too.
   - **Text layer**: `text.put()` / `text.putAt()` draw real letters in the grid; it is cleared every frame (immediate mode), so features write each frame what they want shown. `say()` makes a fading caption.
@@ -36,7 +36,7 @@ Ulf's homepage (ulfbenjaminsson.com) plus a collection of small single-file web 
   - **Terminal** (section 19): `~` or `§` opens it. Add a command to `COMMANDS` (`name: arg => 'output'`); any `CHEATS` word also works as a command.
   - **Links** (section 20, `runLinked`): `#command+args;command` in the URL (or `?cmd=`) runs on load and on `hashchange`. A one-line output is said, a longer one opens the terminal, and a linked transformation doesn't time out.
   - **Transformations** (section 16): alternative scenes in `FS_SCENE` (`hal()`, `mordor()`, `sheikah()`), picked by `uAlt` and dissolved in per cell by `uAltMix`. Add one by writing a scene function, a branch in `main()` and an entry in `MODES`. The dream (section 17) is one too: boids simulated in JS and passed in as `uBoid[]`.
-  - **Messages** (section 12): iris phrases, words that surface while asleep, and the `ulf` signature. Ctrl+C copies the eye as text (section 14, `asciiSnapshot()` reads back the scene texture).
+  - **Messages** (section 12): iris phrases and words that surface while asleep. Ctrl+C copies the eye as text (section 14, `asciiSnapshot()` reads back the scene texture).
   - **Keys**: one `keydown` handler (section 21) routes every key; its comment lists the order of the rules.
 - The source comment at the top of `index.html` (the ASCII eye and "things to try" hints) is also printed to the console. Keep the hints in sync when adding easter eggs.
 - The contact address is assembled in JS so it never appears in the HTML. Don't write it out anywhere in the source.
