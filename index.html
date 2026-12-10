@@ -1595,7 +1595,7 @@ function print(str, cls) {
 function openTerminal(open = term.classList.contains('closed'), {focus = true} = {}) {
   term.classList.toggle('closed', !open);
   if (open) {
-    if (!termOut.childElementCount) print("the eye is listening. type 'help', or tap a button.");
+    if (!termOut.childElementCount) print("the eye can read. type 'help', or tap a button.");
     if (focus) termIn.focus();
   } else if (term.contains(document.activeElement)) document.activeElement.blur();   // hand the keys back to the page
 }
