@@ -127,8 +127,8 @@ console.log('%cpsst: eye.help()', 'font-family:monospace;color:#7d8494');
    
    Every frame (section 18):
      input      gestures (7) turn pointer moves into events: "poke", "circled", ...
-     behaviour  reacts to those events (10) by changing moods (8) and the body (9)
-     face()     turns moods and the body into how far the lids are open
+     behaviour  reacts to those events (10) with reflexes (8) and the body (9)
+     face()     turns reflexes and the body into how far the lids are open
      text       features write real letters into the text layer (5)
      pass 1     draws the scene once per character cell (3)
      pass 2     draws a glyph in every cell, picked by its brightness (3)
@@ -671,17 +671,6 @@ const circling = {
   tick(dt) { this.acc *= Math.exp(-dt * .25); },
 };
 
-// Creeping up on it: moving slowly, but getting closer. Emits how much closer.
-const creeping = {
-  lastR: null,
-  sample(p) {
-    const r = Math.hypot(...p.eye);
-    const closer = this.lastR !== null && r < this.lastR;
-    if (closer && r < 2.2 && p.speed < 160) bus.emit('creep', (this.lastR - r) * (2.2 - r));   // the nearer, the more it counts
-    this.lastR = r;
-  },
-};
-
 // Shaking: several short, fast direction reversals in a row. Circling never
 // reverses between two samples, so the two gestures don't trip each other.
 const shaking = {
@@ -736,7 +725,7 @@ const touch = {
   },
 };
 
-const GESTURES = [circling, creeping, shaking, holding, touch];
+const GESTURES = [circling, shaking, holding, touch];
 
 // 'input' tells behaviour that someone is there: kind is 'move', 'press' or 'key'.
 addEventListener('pointermove', e => {
@@ -778,17 +767,23 @@ addEventListener('pointercancel', () => { holding.stop(); touch.down = false; })
 canvas.addEventListener('contextmenu', e => e.preventDefault());   // a long press is ours
 
 /* =====================================================================
-   8. Mood
-   A handful of feelings between 0 and 1 that fade back to calm on their own.
-   Gestures push them up; face() turns them into an expression.
+   8. Reflexes
+   Three quick reactions, each 0..1 and fading on its own. Pokes make it
+   annoyed (it builds up, and takes a while to forgive), circling makes it
+   dizzy, and a rude awakening or a shake startles it for a moment.
    ===================================================================== */
-const mood = {suspicion: 0, annoyance: 0, fear: 0, dizzy: 0};
-const MOOD_FADE = {suspicion: .4, annoyance: .08, fear: 1.5, dizzy: .25};   // per second
-// Try this: annoyance: 0 and it never forgives a poke; fear: .1 and it stays jumpy for ages.
-function feel(name, amount) { mood[name] = clamp01(mood[name] + amount); }
-// Each feeling loses the same share every second, so a strong one drains fast at first, then slowly.
-function fadeMoods(dt) { for (const k in mood) mood[k] *= Math.exp(-dt * MOOD_FADE[k]); }
-const dizziness = () => smoothstep(.15, .45, mood.dizzy);
+const reflex = {annoyance: 0, dizzy: 0, startledAt: -99};
+const FADE = {annoyance: .08, dizzy: .25, startle: 1.5};   // the share that goes each second
+// Try this: annoyance: 0 and it never forgives a poke; startle: .1 and it stays jumpy for ages.
+function annoy(amount) { reflex.annoyance = clamp01(reflex.annoyance + amount); }
+function startle(t) { reflex.startledAt = t; }
+// Each loses the same share every second, so a strong one drains fast at first, then slowly.
+function fadeReflexes(dt) {
+  reflex.annoyance *= Math.exp(-dt * FADE.annoyance);
+  reflex.dizzy *= Math.exp(-dt * FADE.dizzy);
+}
+const startled = t => Math.exp(-FADE.startle * (t - reflex.startledAt));   // 1 at the jolt, then gone in a second or two
+const dizziness = () => smoothstep(.15, .45, reflex.dizzy);
 
 /* =====================================================================
    9. The eye's body: gaze, blinking, pupil, sleep
@@ -804,7 +799,7 @@ const GAZE = {
   soft: .6,             // how gently it nears that limit as you move away
   wander: [.45, .22],   // how far it looks around when no one is there
   snap: 38,             // how fast it jumps to a new point: real eyes move in quick saccades
-  watch: 4,             // how long it keeps watching a pointer that stopped (longer when suspicious)
+  watch: 4,             // how long it keeps watching a pointer that stopped
 };
 const PUPIL = {rest: .12, far: .09, near: .19, poked: .07, scared: .06};   // radius, in eye units
 const SLEEP = {
@@ -837,10 +832,10 @@ function gazeFor(v) {
   const dist = Math.hypot(v[0], v[1]) || 1e-6, ease = dist / (dist + GAZE.soft);
   return [v[0] / dist * ease * GAZE.reach[0], v[1] / dist * ease * GAZE.reach[1]];
 }
-const tracking = t => pointer.eye && t - pointer.lastMove < GAZE.watch + 8 * mood.suspicion;   // suspicious eyes keep watching
+const tracking = t => pointer.eye && t - pointer.lastMove < GAZE.watch;
 
 function wake(t) {
-  if (sleep.asleep || sleep.level > .4) { feel('fear', 1); sleep.zs.length = 0; }
+  if (sleep.asleep || sleep.level > .4) { startle(t); sleep.zs.length = 0; }
   sleep.asleep = false; sleep.level = 0; sleep.lastInput = t;
 }
 function fallAsleep(t) { sleep.level = 1; sleep.asleep = true; sleep.since = t; sleep.nextZ = t + .4; }
@@ -863,7 +858,7 @@ function updateDizzy(t, dt) {
   body.wasDizzy = dz > 0;
   body.spin += dt * body.spinDir * 10 * dz;
   // still recovering: the odd involuntary twitch, rarer as it settles
-  if (!reduced && dz < 1 && mood.dizzy > .03 && Math.random() < dt * 3 * mood.dizzy) {
+  if (!reduced && dz < 1 && reflex.dizzy > .03 && Math.random() < dt * 3 * reflex.dizzy) {
     body.gaze[0] += rnd(-.08, .08); body.gaze[1] += rnd(-.04, .04);
     if (Math.random() < .3) blink(t);
   }
@@ -875,7 +870,7 @@ function chooseTarget(t) {
   else if (reading) body.target = reading;   // follows the text being typed (section 13)
   else if (peeking && pointer.eye) body.target = gazeFor(pointer.eye);
   else if (sleep.level > 0) body.target = [0, -.1 * sleep.level];
-  else if (tracking(t) && mood.annoyance > .6) {   // fed up: pointedly looks away from you
+  else if (tracking(t) && reflex.annoyance > .6) {   // fed up: pointedly looks away from you
     const g = gazeFor(pointer.eye);
     body.target = [-g[0] * .8, -g[1] * .5 + .05];
   }
@@ -922,10 +917,10 @@ function updateBlinkAndPupil(t, dt) {
   body.squint = approach(body.squint, flinching ? .18 : 1, flinching ? 30 : 6, dt);
   body.squeeze = approach(body.squeeze, body.squeezed ? 1 : 0, body.squeezed ? 12 : 3, dt);
 
-  let pt = PUPIL.rest;   // dilates when the cursor is close, shrinks when poked or scared
+  let pt = PUPIL.rest;   // dilates when the cursor is close, shrinks when poked or startled
   if (tracking(t)) pt = PUPIL.far + (PUPIL.near - PUPIL.far) * clamp01((1.6 - Math.hypot(...pointer.eye)) / 1.4);
   if (t - body.poke < 1) pt = PUPIL.poked;
-  pt += (PUPIL.scared - pt) * mood.fear;
+  pt += (PUPIL.scared - pt) * startled(t);
   body.pupil = approach(body.pupil, pt, 4, dt);
 }
 
@@ -940,8 +935,8 @@ bus.on('input', ({t, kind, speed, finger}) => {
   wake(t);
 });
 bus.on('circled', dir => {
-  if (reduced || mood.dizzy > .3) return;
-  mood.dizzy = 1; body.spinDir = dir;
+  if (reduced || reflex.dizzy > .3) return;
+  reflex.dizzy = 1; body.spinDir = dir;
 });
 // What it mutters when poked, by how fed up it is. Try this: add your own, like [.3, 'hm?'].
 const GRUMBLES = [[.9, 'stop it.'], [.75, 'hey.'], [.55, 'ow.']];
@@ -949,14 +944,13 @@ bus.on('poke', ({x, y, t}) => {   // flinch and look away, and get a little more
   body.poke = t;
   const k = Math.hypot(x, y) || 1;
   body.pokeDir = [-x / k * .45, -y / k * .2 + rnd(-.05, .05)];
-  feel('annoyance', .22);
-  const grumble = GRUMBLES.find(([level]) => mood.annoyance > level)?.[1];
+  annoy(.22);
+  const grumble = GRUMBLES.find(([level]) => reflex.annoyance > level)?.[1];
   if (grumble && t - body.lastGrumble > 2.5) { say(grumble, {life: 1.8}); body.lastGrumble = t; }
 });
-bus.on('creep', amount => feel('suspicion', amount * .9));
 bus.on('hold', () => { body.squeezed = true; });
-bus.on('release', t => { body.squeezed = false; blink(t); feel('annoyance', .15); });
-bus.on('shaken', t => { feel('fear', 1); blink(t); });
+bus.on('release', t => { body.squeezed = false; blink(t); annoy(.15); });
+bus.on('shaken', t => { startle(t); blink(t); });
 
 // Coming back to the tab after a while: it was caught off guard.
 let hiddenAt = 0, hiddenSleep = 0;
@@ -971,7 +965,7 @@ document.addEventListener('visibilitychange', () => {
   clearTimeout(hiddenSleep);
   if (t - hiddenAt > 8) {
     sleep.asleep = false; sleep.level = 0; sleep.lastInput = t;
-    feel('fear', 1); blink(t);
+    startle(t); blink(t);
     if (dreaming()) mode.target = 0;   // startled awake: the dream (section 17) is over too
   }
 });
@@ -990,7 +984,7 @@ function setTabAsleep(on) {
 
 function updateEye(t, dt) {   // one step of everything in sections 7 to 10
   for (const g of GESTURES) g.tick?.(dt, t);
-  fadeMoods(dt);
+  fadeReflexes(dt);
   updateSleep(t, dt);
   updateDizzy(t, dt);
   chooseTarget(t);
@@ -999,7 +993,7 @@ function updateEye(t, dt) {   // one step of everything in sections 7 to 10
   setTabAsleep(sleep.asleep);
 }
 
-// The expression: how far the lids are open, from everything the eye is feeling.
+// The expression: how far the lids are open, from its body and reflexes.
 function face(t) {
   const e = t - body.blinkStart;
   const down = BLINK.close, up = BLINK.close + BLINK.shut;   // lid: 1 open, 0 shut
@@ -1009,9 +1003,8 @@ function face(t) {
   return lid * body.squint * sleepy
     * (1 - .93 * body.squeeze)
     * (1 - .35 * dizziness())
-    * (1 - .45 * mood.suspicion)
-    * (1 - .25 * mood.annoyance)
-    * (1 + .2 * mood.fear);
+    * (1 - .25 * reflex.annoyance)
+    * (1 + .2 * startled(t));   // startled: eyes wide
 }
 
 /* =====================================================================
@@ -1058,7 +1051,7 @@ function execute(name, arg = '') {
 window.eye = {
   help() {
     console.log('eye.sleep()  eye.wake()  eye.poke()  eye.spin(dir)  eye.say(text)  eye.iris(text)');
-    console.log('eye.ascii()  eye.mode(name)  eye.twin()  eye.dream()  eye.debug()  eye.mood');
+    console.log('eye.ascii()  eye.mode(name)  eye.twin()  eye.dream()  eye.debug()');
     console.log('...or press ~ for a terminal.');
   },
   sleep() { fallAsleep(now()); },
@@ -1066,7 +1059,6 @@ window.eye = {
   poke() { bus.emit('poke', {x: rnd(-.3, .3), y: rnd(-.1, .1), t: now()}); },
   spin(dir = 1) { bus.emit('circled', Math.sign(dir) || 1); },
   say(str, life) { say(str, {life}); },
-  get mood() { return {...mood, sleep: sleep.asleep ? 'asleep' : sleep.level > 0 ? 'drowsy' : 'awake'}; },
 };
 
 /* =====================================================================
@@ -1354,7 +1346,7 @@ CHEATS.eye = () => {
   mode.target = 0; twin.on = false;
   setPal(0);
   wake(now());
-  for (const k in mood) mood[k] = 0;
+  reflex.annoyance = reflex.dizzy = 0;
   say('hello again.', {life: 2});
 };
 
@@ -1477,7 +1469,7 @@ function packZs(t) {
 
 // Everything that moves, one small step. Each part lives in its own section.
 function simulate(t, dt) {
-  updateEye(t, dt);     // gestures, moods and the body (section 10)
+  updateEye(t, dt);     // gestures, reflexes and the body (section 10)
   updateTwin(t, dt);    // section 15
   updateMode(t, dt);    // section 16
   updateDream(t, dt);   // section 17
@@ -1493,7 +1485,7 @@ function writeText(t, open) {
 
 // Pass 1: the scene, once per cell, into sceneTex. The uniforms carry this frame's state to the shader.
 function renderScene(t, open) {
-  const seasick = .6 * dizziness(), cross = .35 * smoothstep(.4, 1, mood.annoyance);
+  const seasick = .6 * dizziness(), cross = .35 * smoothstep(.4, 1, reflex.annoyance);
   const tinted = a => rgb01(a.map((v, i) => {   // a little green when dizzy, a little red when annoyed
     const s = v + (SICK[i] - v) * seasick;
     return s + (ANGRY[i] - s) * cross;
@@ -1609,7 +1601,7 @@ const FILES = {
 };
 // Try this: add a command, like hi: () => 'hello!'. Each returns its output, or nothing.
 const COMMANDS = {
-  help: () => 'help  ls  cat <file>  whoami  say <text>  iris <text>  sleep  wake  dream  color [name|rrggbb]  eye  ascii  debug  mood  clear  exit\n...and any word the eye knows.',
+  help: () => 'help  ls  cat <file>  whoami  say <text>  iris <text>  sleep  wake  dream  color [name|rrggbb]  eye  ascii  debug  clear  exit\n...and any word the eye knows.',
   ls: arg => arg === 'secrets' ? 'nice try.' : Object.keys(FILES).join('  ') + '  secrets/',
   cat: arg => FILES[arg] ?? (arg === 'secrets' || arg === 'secrets/' ? 'cat: secrets: Is a directory' : `cat: ${arg || '?'}: No such file`),
   whoami: () => 'a visitor. it knows.',
@@ -1628,7 +1620,6 @@ const COMMANDS = {
   eye: () => { CHEATS.eye(); },
   ascii: () => asciiSnapshot(),
   debug: () => window.eye.debug(),
-  mood: () => Object.entries(window.eye.mood).map(([k, v]) => `${k}: ${typeof v === 'number' ? v.toFixed(2) : v}`).join('\n'),
   clear: () => { termOut.textContent = ''; },
   exit: () => { openTerminal(false); },
   sudo: () => 'the eye does not take orders.',
