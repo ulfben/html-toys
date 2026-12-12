@@ -11,8 +11,9 @@ My homepage and a collection of small web experiments. Every page is one self-co
 
 ### Homepage controls
 
-- `space`: hide/show the card
-- `[` / `]`: smaller/bigger characters
+- `Esc` or `Home`: hide/show the card (Esc first closes the terminal, clears what you typed, or leaves a transformation)
+- `PageUp` / `PageDown`: bigger/smaller characters
+- `~`: the terminal. Try `help`; commands also work typed straight onto the page, then Enter.
 - Poke the eye. Circle it. Leave it alone for a while.
 - Type anything: it appears under the eye, and the eye reads along.
 - Type `debug` to see how it's drawn: the scene as one block of colour per character cell, before the glyphs.
