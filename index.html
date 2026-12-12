@@ -717,8 +717,8 @@ const holding = {
 // Touch gestures (they work with a mouse too): a quick flick is a swipe, a quick touch is a tap,
 // and pressing and holding the background (not the eye; that squeezes it) is a long press.
 const touch = {
-  down: false, x: 0, y: 0, t: 0, inEye: false, moved: false, longFired: false,
-  start(e, t, inEye) { Object.assign(this, {down: true, x: e.clientX, y: e.clientY, t, inEye, moved: false, longFired: false}); },
+  down: false, x: 0, y: 0, t: 0, inEye: false, moved: false, longFired: false, finger: false,
+  start(e, t, inEye) { Object.assign(this, {down: true, x: e.clientX, y: e.clientY, t, inEye, moved: false, longFired: false, finger: e.pointerType === 'touch'}); },
   sample(p) { if (this.down && Math.hypot(p.x - this.x, p.y - this.y) > 12) this.moved = true; },
   end(e, t) {
     if (!this.down) return;
@@ -731,7 +731,7 @@ const touch = {
   tick(dt, t) {
     if (this.down && !this.moved && !this.inEye && !this.longFired && t - this.t > .6) {
       this.longFired = true;
-      bus.emit('longpress', t);
+      bus.emit('longpress', {t, finger: this.finger});
     }
   },
 };
@@ -1137,9 +1137,11 @@ Object.assign(window.eye, {
    13. Typing
    Whatever is typed on the page appears under the eye, and the eye reads
    along with the last word mirrored in its iris. Finishing a word the eye
-   knows (a space, Enter or a short pause) winks the line away and runs it;
-   Enter also runs a few commands ("color red", "say hi"). Anything else
-   lingers for a few seconds and fades.
+   knows (a space, Enter or a short pause) winks the line away and runs it.
+   The line is a terminal too: Enter runs any terminal command ("color red",
+   "help"), and when the command has something to show, the terminal
+   (section 19) opens with it. Anything else lingers for a few seconds and
+   fades.
    ===================================================================== */
 const LINE = {
   y: -.6,         // where the line sits, in eye units below the centre
@@ -1150,7 +1152,6 @@ const LINE = {
   vanish: .4,     // seconds the wink-out takes
 };
 // Try this: linger: 30 keeps what you typed on screen for half a minute.
-const LINE_COMMANDS = ['say', 'iris', 'sleep', 'wake', 'dream', 'color', 'colour', 'eye', 'reset', 'twin'];
 const sayIn = document.getElementById('say-in');   // the phone's typing field, further down
 const line = {text: '', lastKey: -9, vanishAt: null, checked: true};
 
@@ -1168,11 +1169,8 @@ function tryCode(t) {   // fire the last word if it is a code the eye knows
   lineVanish(t); CHEATS[w]();
   return true;
 }
-function runLine(t) {   // Enter: a few terminal commands (section 19) work from the page too
-  const {name, arg} = parseCommand(line.text);
-  if (!LINE_COMMANDS.includes(name)) return;
-  lineVanish(t);
-  execute(name, arg);
+function runLine(t) {   // Enter: run it as a terminal command (section 19), if it is one
+  if (runFromLine(line.text)) lineVanish(t);   // not a command: it was just talk, and fades as usual
 }
 function lineKey(key, t) {
   if (line.vanishAt !== null || t - line.lastKey > LINE.linger + LINE.fade) lineClear();   // start afresh
@@ -1593,10 +1591,11 @@ function print(str, cls) {
   termOut.scrollTop = termOut.scrollHeight;
 }
 // focus: false opens it as a menu, without pulling up a phone's on-screen keyboard.
+const greet = () => { if (!termOut.childElementCount) print("the eye can read. type 'help', or tap a button."); };
 function openTerminal(open = term.classList.contains('closed'), {focus = true} = {}) {
   term.classList.toggle('closed', !open);
   if (open) {
-    if (!termOut.childElementCount) print("the eye can read. type 'help', or tap a button.");
+    greet();
     if (focus) termIn.focus();
   } else if (term.contains(document.activeElement)) document.activeElement.blur();   // hand the keys back to the page
 }
@@ -1618,7 +1617,8 @@ const COMMANDS = {
   iris: arg => { showInIris(arg || undefined); },
   sleep: () => { fallAsleep(now()); },
   wake: () => { wake(now()); },
-  dream: () => { startDreaming(); return 'sweet dreams. move the mouse slowly.'; },
+  dream: () => { startDreaming(); say('sweet dreams. move the mouse slowly.', {life: 4}); },   // said, not printed: nothing opens over the dream
+  terminal: () => { openTerminal(true); },
   color: arg => {
     if (!arg) { setPal(pal + 1); return; }
     const i = COLOR_NAMES[arg.toLowerCase()];
@@ -1637,6 +1637,7 @@ const COMMANDS = {
 COMMANDS.colour = COMMANDS.color;   // either spelling
 COMMANDS.reset = COMMANDS.eye;
 COMMANDS.quit = COMMANDS.exit;
+COMMANDS.cmd = COMMANDS.console = COMMANDS.terminal;   // so typing any of them under the eye opens it
 COMMANDS.twin = () => { twin.on = !twin.on; };
 
 // Buttons for those without a keyboard. Most close the menu so the eye can be seen;
@@ -1645,6 +1646,7 @@ const CHIPS = ['type', 'hello', 'sleep', 'dream', 'twin', 'color', 'hal', 'mordo
 const KEEP_OPEN = ['color'];
 const TOUCH_ONLY = ['type'];   // a keyboard can type straight onto the page
 const termChips = document.getElementById('term-chips');
+const touchScreen = matchMedia('(hover: none) and (pointer: coarse)').matches;   // the same test the CSS uses for .touch
 for (const name of CHIPS) {
   const b = document.createElement('button');
   b.textContent = name;
@@ -1657,7 +1659,9 @@ for (const name of CHIPS) {
   };
   termChips.append(b);
 }
-bus.on('longpress', () => openTerminal(true, {focus: false}));
+// A long press opens the terminal: with a mouse, ready to type; with a finger, as a menu,
+// so the phone's keyboard doesn't cover the buttons.
+bus.on('longpress', ({finger}) => openTerminal(true, {focus: !finger}));
 // On a phone, touching the eye again closes the menu.
 canvas.addEventListener('pointerdown', e => { if (e.pointerType === 'touch' && isOpen()) openTerminal(false); });
 
@@ -1670,6 +1674,20 @@ function run(line) {
   if (out === undefined) print(`${cmd}: command not found`);
   else if (out) print(out);
   else if (!COMMANDS[name]) print('ok.');   // a code word did its thing
+}
+// The line under the eye (section 13) is a terminal too. A command typed there is
+// echoed here, and the terminal opens if the command has something to show ("help",
+// "whoami"); one that only does something ("color red") just happens. Returns false
+// when the line isn't a command, so it stays on screen as plain talk.
+function runFromLine(line) {
+  const {name, arg} = parseCommand(line);
+  const out = execute(name, arg);
+  if (out === undefined) return false;
+  greet();
+  cmdHistory.push(line.trim()); cmdAt = cmdHistory.length;   // ↑ in the terminal brings it back
+  print('> ' + line.trim(), 'cmd');
+  if (out) { print(out); openTerminal(true); }
+  return true;
 }
 
 // Called first by the keydown handler; returns true when the terminal took the key.
@@ -1711,8 +1729,8 @@ function runLinked() {
     if (mode.target) mode.until = Infinity;
     if (!out) continue;
     if (!out.includes('\n')) { say(out, {life: 4}); continue; }   // one line: the eye says it
-    print('> ' + line.trim(), 'cmd'); print(out);                    // more (cat, ascii): the terminal shows it
-    openTerminal(true, {focus: false});
+    greet(); print('> ' + line.trim(), 'cmd'); print(out);           // more (cat, ascii): the terminal shows it
+    openTerminal(true, {focus: !touchScreen});                       // no phone keyboard popping up on arrival
   }
 }
 addEventListener('hashchange', runLinked);
@@ -1730,7 +1748,8 @@ showBtn.onclick = () => toggleCard(false);
 document.getElementById('pal').onclick = () => setPal(pal + 1);
 // Every key on the page comes through here, and the first rule that matches takes it:
 //   1. the phone's typing field reports on its own (section 13)
-//   2. the terminal: ~ opens it from anywhere, and it takes every key while it has focus
+//   2. the terminal: ~ opens it from anywhere, and it takes every key while it has focus;
+//      the eye doesn't count those as someone being there, so it can dream on behind it
 //   3. Ctrl, Cmd and Alt combinations belong to the browser (Ctrl+C copies the eye, section 14)
 //   4. arrow sequences such as the Konami code
 //   5. Enter and space on a focused link or button work as usual
@@ -1738,9 +1757,9 @@ document.getElementById('pal').onclick = () => setPal(pal + 1);
 //   7. space, [ and ] are shortcuts, but only while nothing is being typed
 //   8. everything else is typing (section 13)
 addEventListener('keydown', e => {
-  bus.emit('input', {t: now(), kind: 'key'});
   if (e.target === sayIn) return;   // the phone field reports what was typed itself (section 13)
   if (terminalKey(e)) return;
+  bus.emit('input', {t: now(), kind: 'key'});
   if (e.ctrlKey || e.metaKey || e.altKey) return;   // leave Ctrl+C and friends to the browser
   const t = now();
   if (feedKey(e.key)) { lineVanish(t); return; }
