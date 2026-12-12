@@ -1,0 +1,3 @@
+# Every text file uses LF line endings, in the repo and in every checkout, whatever
+# core.autocrlf says on the machine. Editors, scripts and git then all agree.
+* text=auto eol=lf
