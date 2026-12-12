@@ -801,6 +801,7 @@ const GAZE = {
   wander: [.45, .22],   // how far it looks around when no one is there
   snap: 38,             // how fast it jumps to a new point: real eyes move in quick saccades
   watch: 4,             // how long it keeps watching a pointer that stopped
+  glance: 1.4,          // how long it looks at the card when the card opens
 };
 const PUPIL = {rest: .12, far: .09, near: .19, poked: .07, scared: .06};   // radius, in eye units
 const SLEEP = {
@@ -818,7 +819,7 @@ const body = {   // the eye's physical state: where it looks, its lids and pupil
   lastFix: 0, nextMicro: 0, nextWander: 0,
   blinkStart: -9, nextBlink: rnd(1.5, 4),
   squint: 1, pupil: .13,
-  poke: -9, pokeDir: [0, 0],
+  poke: -9, pokeDir: [0, 0], glance: -9,
   spin: 0, spinDir: 1, wasDizzy: false, shakeOff: -99,
   squeezed: false, squeeze: 0, lastGrumble: -99,
 };
@@ -834,6 +835,11 @@ function gazeFor(v) {
   return [v[0] / dist * ease * GAZE.reach[0], v[1] / dist * ease * GAZE.reach[1]];
 }
 const tracking = t => pointer.eye && t - pointer.lastMove < GAZE.watch;
+// The middle of the card, in eye units. Read every frame of a glance, so the eye follows it in.
+function cardCentre() {
+  const r = card.getBoundingClientRect();
+  return toEye(r.left + r.width / 2, r.top + r.height / 2);
+}
 
 function wake(t) {
   if (sleep.asleep || sleep.level > .4) { startle(t); sleep.zs.length = 0; }
@@ -871,6 +877,7 @@ function chooseTarget(t) {
   else if (reading) body.target = reading;   // follows the text being typed (section 13)
   else if (peeking && pointer.eye) body.target = gazeFor(pointer.eye);
   else if (sleep.level > 0) body.target = [0, -.1 * sleep.level];
+  else if (t - body.glance < GAZE.glance) body.target = gazeFor(cardCentre());   // the card just opened: have a look
   else if (tracking(t) && reflex.annoyance > .6) {   // fed up: pointedly looks away from you
     const g = gazeFor(pointer.eye);
     body.target = [-g[0] * .8, -g[1] * .5 + .05];
@@ -952,6 +959,7 @@ bus.on('poke', ({x, y, t}) => {   // flinch and look away, and get a little more
 bus.on('hold', () => { body.squeezed = true; });
 bus.on('release', t => { body.squeezed = false; blink(t); annoy(.15); });
 bus.on('shaken', t => { startle(t); blink(t); });
+bus.on('card', shown => { if (shown) body.glance = now(); });   // curious about the card (section 21)
 
 // Coming back to the tab after a while: it was caught off guard.
 let hiddenAt = 0, hiddenSleep = 0;
@@ -1738,8 +1746,9 @@ addEventListener('hashchange', runLinked);
    21. Card and keys
    ===================================================================== */
 function toggleCard(force) {
-  const hide = force ?? !card.classList.contains('hidden');
+  const was = card.classList.contains('hidden'), hide = force ?? !was;
   card.classList.toggle('hidden', hide);
+  if (was !== hide) bus.emit('card', !hide);   // true when it opens
   showBtn.classList.toggle('on', hide);
 }
 document.getElementById('hide').onclick = () => toggleCard(true);
