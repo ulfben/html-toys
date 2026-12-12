@@ -44,4 +44,4 @@ Ulf's homepage (ulfbenjaminsson.com) plus a collection of small single-file web 
 
 ## Testing
 
-Open the file in a browser (or the Claude browser pane). Use `window.eye` to trigger states instead of waiting (`eye.sleep()`, `eye.spin()`, `eye.iris('text')`). Note: a hidden browser pane pauses `requestAnimationFrame`, so frames only render when a screenshot is taken; time-based tests there are unreliable, and the eye falls asleep after 25 s without input. Check the console for shader errors, a desktop size and a phone size, and reduced motion. Device-motion features need HTTPS and a real phone.
+Open the file in a browser (or the Claude browser pane). Use `window.eye` to trigger states instead of waiting (`eye.sleep()`, `eye.spin()`, `eye.iris('text')`). Note: a hidden browser pane pauses `requestAnimationFrame`, so frames only render when a screenshot is taken; time-based tests there are unreliable, and the eye starts nodding off after four minutes without input (`SLEEP.after`). Check the console for shader errors, a desktop size and a phone size, and reduced motion. Device-motion features need HTTPS and a real phone.
