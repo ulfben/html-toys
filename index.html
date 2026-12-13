@@ -67,12 +67,8 @@ kbd{font:inherit;color:var(--fg)}
 #term-out .cmd{color:var(--fg)}
 .term label{display:flex;gap:.6ch;color:var(--acc)}
 #term-in{flex:1;font:inherit;color:var(--fg);background:none;border:0;outline:none;padding:0}
-.chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
-.chips button{border:1px solid rgba(255,255,255,.15);border-radius:6px;padding:3px 10px;color:var(--dim)}
-.chips button:hover,.chips button:focus-visible{color:var(--fg);border-color:rgba(255,255,255,.35)}
 .touch{display:none}
 @media (hover:none) and (pointer:coarse){
-  .chips button{padding:8px 12px}
   .touch{display:inline}
   .bar kbd{display:none}
 }
@@ -106,7 +102,6 @@ kbd{font:inherit;color:var(--fg)}
 <button id="show"><kbd>esc</kbd> show card</button>
 <div class="term closed" id="term" role="dialog" aria-label="Terminal">
   <pre id="term-out" aria-live="polite"></pre>
-  <div class="chips" id="term-chips" aria-label="Things to try"></div>
   <label>&gt;<input id="term-in" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Command"></label>
 </div>
 
@@ -1208,7 +1203,7 @@ function drawLine(t) {
 // keys as "Unidentified", so instead of key events we compare the field's text with what it held
 // before and feed the difference to the line, letter by letter. That also copes with autocorrect
 // swapping a word. The field always mirrors the line, and empties when the line winks out.
-// It opens from the "type" button in the long-press menu, or a tap just under the eye.
+// It opens with a tap just under the eye.
 function startTyping() { sayIn.value = ''; sayIn.focus(); resize(); }
 function syncField() { sayIn.value = line.vanishAt === null ? line.text : ''; }
 sayIn.addEventListener('input', () => {
@@ -1317,7 +1312,7 @@ Object.assign(window.eye, {
    16. Transformations
    Alternative scenes in the shader (hal, mordor, sheikah, and the dream
    in section 17). The grid dissolves into them cell by cell, and back.
-   Each lasts a while, or until Escape; "eye" puts everything back.
+   Each lasts a while, or until Escape; "reset" puts everything back.
    ===================================================================== */
 const MODES = {hal: 1, mordor: 2, sheikah: 3};
 const mode = {id: 0, target: 0, mix: 0, until: 0, lastLine: -99};
@@ -1350,8 +1345,8 @@ Object.assign(window.eye, {
   mode(name) { setMode(name); },
 });
 
-// "eye" puts everything back: no transformation, one eye, normal colour, calm.
-CHEATS.eye = () => {
+// "reset" puts everything back: no transformation, one eye, normal colour, calm.
+CHEATS.reset = () => {
   mode.target = 0; twin.on = false;
   setPal(0);
   wake(now());
@@ -1584,15 +1579,35 @@ const term = document.getElementById('term'), termOut = document.getElementById(
 const cmdHistory = [];
 let cmdAt = 0;
 
-function print(str, cls) {
-  const line = document.createElement('div');
-  line.textContent = str;
-  if (cls) line.className = cls;
-  termOut.append(line);
+// Short output appears at once. Longer output (ascii) scrolls in line by line, like an old
+// terminal, so you can watch it arrive instead of finding it already scrolled past.
+const PRINT = {lines: 8, secs: 1};   // more than this many lines take this long to scroll in
+// Try this: secs: 5 for a slow modem.
+const printQueue = [];   // lines still waiting to scroll in
+let printTimer = 0;
+function addLine(str, cls) {
+  const div = document.createElement('div');
+  div.textContent = str;
+  if (cls) div.className = cls;
+  termOut.append(div);
   termOut.scrollTop = termOut.scrollHeight;
 }
-// focus: false opens it as a menu, without pulling up a phone's on-screen keyboard.
-const greet = () => { if (!termOut.childElementCount) print("the eye can read. type 'help', or tap a button."); };
+function print(str, cls) {
+  const lines = String(str).split('\n');
+  const slow = lines.length > PRINT.lines;
+  if (!slow && !printQueue.length) { for (const l of lines) addLine(l, cls); return; }
+  const gap = slow ? PRINT.secs * 1000 / lines.length : 0;   // ms between lines
+  for (const l of lines) printQueue.push({l, cls, gap});   // behind anything still scrolling in
+  if (!printTimer) nextLine();
+}
+function nextLine() {
+  const next = printQueue.shift();
+  if (!next) { printTimer = 0; return; }
+  addLine(next.l, next.cls);
+  printTimer = setTimeout(nextLine, next.gap);
+}
+const greet = () => { if (!termOut.childElementCount) print("the eye can read. type 'help'."); };
+// focus: false opens it without pulling up a phone's on-screen keyboard.
 function openTerminal(open = term.classList.contains('closed'), {focus = true} = {}) {
   term.classList.toggle('closed', !open);
   if (open) {
@@ -1610,7 +1625,7 @@ const FILES = {
 };
 // Try this: add a command, like hi: () => 'hello!'. Each returns its output, or nothing.
 const COMMANDS = {
-  help: () => 'help  ls  cat <file>  whoami  say <text>  iris <text>  sleep  wake  dream  color [name|rrggbb]  card  zoom [in|out]  eye  ascii  debug  clear  exit\n...and any word the eye knows.',
+  help: () => 'help  ls  cat <file>  whoami  say <text>  iris <text>  sleep  wake  dream  color [name|rrggbb]  card  zoom [in|out]  reset  ascii  debug  clear  exit\n...and any word the eye knows.',
   ls: arg => arg === 'secrets' ? 'nice try.' : Object.keys(FILES).join('  ') + '  secrets/',
   cat: arg => FILES[arg] ?? (arg === 'secrets' || arg === 'secrets/' ? 'cat: secrets: Is a directory' : `cat: ${arg || '?'}: No such file`),
   whoami: () => 'a visitor. it knows.',
@@ -1633,43 +1648,26 @@ const COMMANDS = {
     if (i !== undefined) setPal(i);
     else if (!setHexColor(arg)) return 'color: try white, red, blue, green, amber or a hex colour like ff8800';
   },
-  eye: () => { CHEATS.eye(); },
+  reset: () => { CHEATS.reset(); },
   ascii: () => asciiSnapshot(),
   debug: () => window.eye.debug(),
-  clear: () => { termOut.textContent = ''; },
+  clear: () => { termOut.textContent = ''; printQueue.length = 0; },
   exit: () => { openTerminal(false); },
   sudo: () => 'the eye does not take orders.',
   rm: () => 'the eye blinks. nothing happens.',
 };
 COMMANDS.colour = COMMANDS.color;   // either spelling
-COMMANDS.reset = COMMANDS.eye;
-COMMANDS.quit = COMMANDS.exit;
+COMMANDS.quit = COMMANDS.close = COMMANDS.exit;
 COMMANDS.cmd = COMMANDS.console = COMMANDS.terminal;   // so typing any of them under the eye opens it
 COMMANDS.twin = () => { twin.on = !twin.on; };
 
-// Buttons for those without a keyboard. Most close the menu so the eye can be seen;
-// colour stays open so you can flick through.
-const CHIPS = ['type', 'hello', 'sleep', 'dream', 'twin', 'color', 'hal', 'mordor', 'sheikah', 'eye', 'close'];
-const KEEP_OPEN = ['color'];
-const TOUCH_ONLY = ['type'];   // a keyboard can type straight onto the page
-const termChips = document.getElementById('term-chips');
 const touchScreen = matchMedia('(hover: none) and (pointer: coarse)').matches;   // the same test the CSS uses for .touch
-for (const name of CHIPS) {
-  const b = document.createElement('button');
-  b.textContent = name;
-  if (TOUCH_ONLY.includes(name)) b.className = 'touch';   // hidden by the CSS unless the screen is touch
-  b.onclick = () => {
-    if (name === 'close') { openTerminal(false); return; }
-    if (name === 'type') { openTerminal(false); startTyping(); return; }
-    run(name);
-    if (!KEEP_OPEN.includes(name)) openTerminal(false);
-  };
-  termChips.append(b);
-}
-// A long press opens the terminal: with a mouse, ready to type; with a finger, as a menu,
-// so the phone's keyboard doesn't cover the buttons.
-bus.on('longpress', ({finger}) => openTerminal(true, {focus: !finger}));
-// On a phone, touching the eye again closes the menu.
+// A long press on the background opens the terminal, ready to type. A phone only raises its
+// keyboard in answer to a touch, so with a finger the focus waits until the finger lifts.
+let focusOnLift = false;
+bus.on('longpress', ({finger}) => { openTerminal(true, {focus: !finger}); focusOnLift = finger; });
+addEventListener('pointerup', () => { if (focusOnLift) { focusOnLift = false; termIn.focus(); } });
+// On a phone, touching the eye again closes the terminal.
 canvas.addEventListener('pointerdown', e => { if (e.pointerType === 'touch' && isOpen()) openTerminal(false); });
 
 function run(line) {
@@ -1721,7 +1719,7 @@ function terminalKey(e) {
    #say+hello+there, #color+ff8800;twin (+ is a space, ; separates
    commands). ?cmd=mordor works too. The # never reaches the server,
    so a link on this page runs without a reload. A transformation from
-   a link stays until Esc or "eye" instead of timing out.
+   a link stays until Esc or "reset" instead of timing out.
    ===================================================================== */
 function linkedCommands() {
   const raw = location.hash.slice(1) || new URLSearchParams(location.search).get('cmd') || '';
