@@ -392,7 +392,7 @@ vec4 dream(vec2 p, vec2 cell){
 void main(){
   vec2 cell = floor(gl_FragCoord.xy);
   vec2 p0 = ((cell + .5)*uCell - uCenter) / uScale;
-  vec2 p = p0 + vec2(sin(uTime*5.), cos(uTime*3.7)) * .035 * uDizzy;   // woozy sway
+  vec2 p = p0 + vec2(sin(uTime*5.), cos(uTime*3.7)) * .035 * uDizzy * uFlicker;   // woozy sway (off with reduced motion)
   vec4 s = eye(p, uGaze, uOpen, uWink, cell, true);
   if (uEye2.w > 0.) {
     vec4 s2 = eye((p - uEye2.xy)/uEye2.z, uGaze2, uOpen*uEye2.w, 0., cell, false);
@@ -780,6 +780,7 @@ function fadeReflexes(dt) {
 }
 const startled = t => Math.exp(-FADE.startle * (t - reflex.startledAt));   // 1 at the jolt, then gone in a second or two
 const dizziness = () => smoothstep(.15, .45, reflex.dizzy);
+const seesDouble = () => dizziness() > .5;   // too dizzy to read
 
 /* =====================================================================
    9. The eye's body: gaze, blinking, pupil, sleep
@@ -856,9 +857,9 @@ function updateSleep(t, dt) {
 
 function updateDizzy(t, dt) {
   const dz = dizziness();
-  if (body.wasDizzy && dz === 0) { blink(t); body.shakeOff = t; }   // blink hard, shake it off
+  if (body.wasDizzy && dz === 0) { blink(t); if (!reduced) body.shakeOff = t; }   // blink hard, shake it off
   body.wasDizzy = dz > 0;
-  body.spin += dt * body.spinDir * 10 * dz;
+  if (!reduced) body.spin += dt * body.spinDir * 10 * dz;   // with reduced motion the spiral stands still
   // still recovering: the odd involuntary twitch, rarer as it settles
   if (!reduced && dz < 1 && reflex.dizzy > .03 && Math.random() < dt * 3 * reflex.dizzy) {
     body.gaze[0] += rnd(-.08, .08); body.gaze[1] += rnd(-.04, .04);
@@ -902,7 +903,7 @@ function moveEyes(t, dt) {
   body.gaze[0] = approach(body.gaze[0], body.fix[0], GAZE.snap, dt);
   body.gaze[1] = approach(body.gaze[1], body.fix[1], GAZE.snap, dt);
   const dz = dizziness();
-  if (dz > 0) {   // eyes rolling around in circles
+  if (dz > 0 && !reduced) {   // eyes rolling around in circles
     const w = t * 7 * body.spinDir;
     body.gaze[0] += (Math.cos(w) * .24 - body.gaze[0]) * dz;
     body.gaze[1] += (Math.sin(w) * .12 - body.gaze[1]) * dz;
@@ -939,7 +940,7 @@ bus.on('input', ({t, kind, speed, finger}) => {
   wake(t);
 });
 bus.on('circled', dir => {
-  if (reduced || reflex.dizzy > .3) return;
+  if (reflex.dizzy > .3) return;
   reflex.dizzy = 1; body.spinDir = dir;
 });
 // What it mutters when poked, by how fed up it is. Try this: add your own, like [.3, 'hm?'].
@@ -1353,6 +1354,7 @@ CHEATS.reset = () => {
   setPal(0);
   wake(now());
   reflex.annoyance = reflex.dizzy = 0;
+  unlocked.clear();   // and every door is locked again (section 22)
   say('hello again.', {life: 2});
 };
 
@@ -1616,7 +1618,10 @@ function openTerminal(open = term.classList.contains('closed'), {focus = true} =
   if (open) {
     greet();
     if (focus) termIn.focus();
-  } else if (term.contains(document.activeElement)) document.activeElement.blur();   // hand the keys back to the page
+  } else {
+    askNothing();   // walking away is an answer too (section 22)
+    if (term.contains(document.activeElement)) document.activeElement.blur();   // hand the keys back to the page
+  }
 }
 const isOpen = () => !term.classList.contains('closed');
 
@@ -1669,6 +1674,7 @@ addEventListener('pointerup', () => { if (focusOnLift) { focusOnLift = false; te
 bus.on('tap', ({finger}) => { if (finger && isOpen()) openTerminal(false); });
 
 function run(line) {
+  if (question) { print('? ' + line, 'cmd'); print(answer(line)); return; }   // the eye asked something (section 22)
   const {cmd, name, arg} = parseCommand(line);
   if (!cmd) return;
   cmdHistory.push(line); cmdAt = cmdHistory.length;
@@ -1731,7 +1737,7 @@ function runLinked() {
     if (out === undefined) continue;   // not something the eye knows: skip it
     if (mode.target) mode.until = Infinity;
     if (!out) continue;
-    if (typeof out === 'string' && !out.includes('\n')) { say(out, {life: 4}); continue; }   // one line: the eye says it
+    if (typeof out === 'string' && !out.includes('\n') && !question) { say(out, {life: 4}); continue; }   // one line: the eye says it
     greet(); print('> ' + line.trim(), 'cmd'); print(out);           // more (cat, ascii): the terminal shows it
     openTerminal(true, {focus: !touchScreen});                       // no phone keyboard popping up on arrival
   }
@@ -1804,6 +1810,8 @@ addEventListener('keydown', e => {
 //   when      only there under this condition: one of WHEN, below
 //   shut      the answer when that condition isn't met (inherited too, so set the two together)
 //   say       what the eye says when you list the folder
+//   lock      a folder only: the passphrase the eye wants before it lets you in
+//   ask       a folder only: how it asks for it
 // Try this: add a file of your own, like 'diary.txt': {text: 'dear diary'}.
 const DISK = {
   'about.txt': {text:
@@ -1819,20 +1827,31 @@ printables.com/@ulfben
 
   'secrets/': {guarded: true, when: 'awake', shut: 'secrets/ is shut. so is the eye.', say: 'nice try.'},
 
-  // demo text, until the story is written
+  // demo texts, until the story is written
   'secrets/note.txt': {text:
-`to whoever sits down here next:
+`day 12.
 
-it reads everything you type. it can't help it.
-whatever it isn't meant to share, it covers up.
-but it can only look at one thing at a time.
+it reads faster than i do now. whatever i write,
+it has covered up before i put the pen down.
 
-i hid the rest further in, where even the eye
-has been told not to look. it never asks why.
-you should.`},
+the lab is locked. it checks everyone at the door,
+even me. it gets sick if you spin it.
+i felt bad about that.`},
+
+  'secrets/lab/': {lock: 'open source', ask: 'who goes there?', say: 'mind the cables.'},
+  'secrets/lab/day-19.txt': {text:
+`day 19.
+
+it let me in again. it had read my name all wrong,
+and then it apologised.
+
+it talks in its sleep now. i write down what i can.
+some pages i only find while it's dreaming.`},
 };
 // What it mutters when it finds you reading behind its back.
 const CAUGHT = ['where was i.', 'ahem.', 'i was reading that.', 'that was a trick.'];
+// How it turns you away at a locked door.
+const REFUSALS = ['no. i can read that perfectly well.', "no. that's not what it says here.", 'no. i see exactly what you wrote.'];
 
 const eyesShut = () => sleep.level > .4 || body.squeezed;
 const WHEN = {   // the conditions a file can ask for
@@ -1854,21 +1873,46 @@ const output = (file, text) => file.guarded && !eyesShut() ? new Guarded(text) :
 function listFolder(arg) {
   const path = cleanPath(arg), folder = path && path + '/';   // '' is the whole disk
   if (path && !isFolder(path)) return `ls: ${arg}: No such directory`;
+  const here = lookUp(folder), door = lockedDoor(path);
+  if (door && isThere(here)) return knock(door, () => listFolder(arg));
   const names = new Set();
   for (const p in DISK) {
     if (p === folder || !p.startsWith(folder)) continue;
-    if (p.endsWith('/') || isThere(lookUp(p))) names.add(p.slice(folder.length).match(/^[^/]+\/?/)[0]);   // "lab/log.txt" counts as "lab/"
+    if (isThere(p.endsWith('/') ? here : lookUp(p))) names.add(p.slice(folder.length).match(/^[^/]+\/?/)[0]);   // "lab/log.txt" counts as "lab/"
   }
-  const here = lookUp(folder);
   if (!names.size) return here.shut ?? 'nothing here.';
   if (here.say) say(here.say, {life: 2});
   return output(here, path ? [...names].map(n => folder + n).join('\n') : [...names].join('  '));   // in a folder: full paths, ready for cat
 }
 function readFile(arg) {
-  const path = cleanPath(arg), file = lookUp(path), missing = `cat: ${arg || '?'}: No such file`;
+  const path = cleanPath(arg), file = lookUp(path), door = lockedDoor(path), missing = `cat: ${arg || '?'}: No such file`;
   if (isFolder(path)) return `cat: ${path}: Is a directory`;
+  if (door && isThere(file)) return knock(door, () => readFile(arg));
   if (file.text === undefined) return missing;
   return isThere(file) ? output(file, file.text) : file.shut ?? missing;
+}
+
+// Locked folders. The first command that needs one gets a question instead of its output, and the
+// next line typed in the terminal is the answer. The eye checks it, so it has to be able to read it.
+const unlocked = new Set();   // the doors opened on this visit
+let question = null;          // the one being asked: {door, then}, and then() is the command that waits
+const lockedDoor = path => Object.keys(DISK).find(p => DISK[p].lock && !unlocked.has(p) && (path + '/').startsWith(p));
+function knock(door, then) {
+  question = {door, then};
+  termIn.previousSibling.data = '?';   // the prompt
+  return DISK[door].ask;
+}
+function askNothing() { question = null; termIn.previousSibling.data = '>'; }
+function answer(line) {
+  const {door, then} = question, said = line.trim().toLowerCase();
+  askNothing();
+  if (eyesShut()) return 'nobody answers.';
+  if (!said) return 'nobody? then nobody gets in.';
+  const right = said === DISK[door].lock;
+  if (!right && !seesDouble()) return pick(REFUSALS);
+  unlocked.add(door);
+  print(right ? 'oh. it is you. come in.' : `"${[...said].reverse().join('')}"... that looks right. come in.`);
+  return then();
 }
 
 const INK = {
@@ -1925,7 +1969,7 @@ function updateLure(t) {
   if (Math.hypot(x - ax, y - ay) > LURE.hop) { guard.anchor = [x, y]; guard.luredUntil = t + LURE.bored; }
 }
 function distracted(t) {
-  if (dizziness() > .5) return true;                  // can't read a thing
+  if (seesDouble()) return true;                      // can't read a thing
   if (readingTarget(t)) return true;                  // reading what you type under it (section 13), even when annoyed
   if (reflex.annoyance > LURE.fedUp) return false;    // it knows what you're up to
   return t < guard.luredUntil || t - body.poke < .7 || t - body.glance < GAZE.glance;
