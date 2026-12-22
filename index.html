@@ -64,7 +64,7 @@ kbd{font:inherit;color:var(--fg)}
   backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);transition:transform .25s;font-size:14px}
 .term.closed{transform:translateY(-105%);pointer-events:none}
 #term-out{overflow-y:auto;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.2) transparent;white-space:pre-wrap;color:var(--dim);margin:0;font:inherit}
-#term-out .cmd{color:var(--fg)}
+#term-out .cmd,#term-out .bare{color:var(--fg)}
 .term label{display:flex;gap:.6ch;color:var(--acc)}
 #term-in{flex:1;font:inherit;color:var(--fg);background:none;border:0;outline:none;padding:0}
 .touch{display:none}
@@ -867,9 +867,10 @@ function updateDizzy(t, dt) {
 }
 
 function chooseTarget(t) {
-  const peeking = sleep.asleep && sleep.peek > .1, reading = readingTarget(t);
+  const peeking = sleep.asleep && sleep.peek > .1, reading = readingTarget(t), guarding = guardTarget(t);
   if (t - body.poke < .7) body.target = body.pokeDir;
   else if (reading) body.target = reading;   // follows the text being typed (section 13)
+  else if (guarding) body.target = guarding;   // keeps an eye on the terminal (section 22)
   else if (peeking && pointer.eye) body.target = gazeFor(pointer.eye);
   else if (sleep.level > 0) body.target = [0, -.1 * sleep.level];
   else if (t - body.glance < GAZE.glance) body.target = gazeFor(cardCentre());   // the card just opened: have a look
@@ -991,6 +992,7 @@ function updateEye(t, dt) {   // one step of everything in sections 7 to 10
   fadeReflexes(dt);
   updateSleep(t, dt);
   updateDizzy(t, dt);
+  updateGuard(t, dt);
   chooseTarget(t);
   moveEyes(t, dt);
   updateBlinkAndPupil(t, dt);
@@ -1587,13 +1589,14 @@ const printQueue = [];   // lines still waiting to scroll in
 let printTimer = 0;
 function addLine(str, cls) {
   const div = document.createElement('div');
-  div.textContent = str;
+  if (str instanceof Guarded) guardText(div, str.text);   // the eye gets to it first (section 22)
+  else div.textContent = str;
   if (cls) div.className = cls;
   termOut.append(div);
   termOut.scrollTop = termOut.scrollHeight;
 }
 function print(str, cls) {
-  const lines = String(str).split('\n');
+  const lines = str instanceof Guarded ? [str] : String(str).split('\n');
   const slow = lines.length > PRINT.lines;
   if (!slow && !printQueue.length) { for (const l of lines) addLine(l, cls); return; }
   const gap = slow ? PRINT.secs * 1000 / lines.length : 0;   // ms between lines
@@ -1626,8 +1629,9 @@ const FILES = {
 // Try this: add a command, like hi: () => 'hello!'. Each returns its output, or nothing.
 const COMMANDS = {
   help: () => 'help  ls  cat <file>  whoami  say <text>  iris <text>  sleep  wake  dream  color [name|rrggbb]  card  zoom [in|out]  reset  ascii  debug  clear  exit\n...and any word the eye knows.',
-  ls: arg => arg === 'secrets' ? 'nice try.' : Object.keys(FILES).join('  ') + '  secrets/',
-  cat: arg => FILES[arg] ?? (arg === 'secrets' || arg === 'secrets/' ? 'cat: secrets: Is a directory' : `cat: ${arg || '?'}: No such file`),
+  ls: arg => /^secrets\/?$/.test(arg) ? listSecrets() : Object.keys(FILES).join('  ') + '  secrets/',
+  cat: arg => FILES[arg] ?? readSecret(arg)
+    ?? (/^secrets\/?$/.test(arg) ? 'cat: secrets: Is a directory' : `cat: ${arg || '?'}: No such file`),
   whoami: () => 'a visitor. it knows.',
   say: arg => { say(arg || '...'); },
   iris: arg => { showInIris(arg || undefined); },
@@ -1667,8 +1671,8 @@ const touchScreen = matchMedia('(hover: none) and (pointer: coarse)').matches;  
 let focusOnLift = false;
 bus.on('longpress', ({finger}) => { openTerminal(true, {focus: !finger}); focusOnLift = finger; });
 addEventListener('pointerup', () => { if (focusOnLift) { focusOnLift = false; termIn.focus(); } });
-// On a phone, touching the eye again closes the terminal.
-canvas.addEventListener('pointerdown', e => { if (e.pointerType === 'touch' && isOpen()) openTerminal(false); });
+// On a phone, a tap outside the terminal closes it. A drag doesn't: the eye follows the finger.
+bus.on('tap', ({finger}) => { if (finger && isOpen()) openTerminal(false); });
 
 function run(line) {
   const {cmd, name, arg} = parseCommand(line);
@@ -1733,7 +1737,7 @@ function runLinked() {
     if (out === undefined) continue;   // not something the eye knows: skip it
     if (mode.target) mode.until = Infinity;
     if (!out) continue;
-    if (!out.includes('\n')) { say(out, {life: 4}); continue; }   // one line: the eye says it
+    if (typeof out === 'string' && !out.includes('\n')) { say(out, {life: 4}); continue; }   // one line: the eye says it
     greet(); print('> ' + line.trim(), 'cmd'); print(out);           // more (cat, ascii): the terminal shows it
     openTerminal(true, {focus: !touchScreen});                       // no phone keyboard popping up on arrival
   }
@@ -1784,6 +1788,145 @@ addEventListener('keydown', e => {
     lineKey(e.key, t);
   }
 });
+
+/* =====================================================================
+   22. Secrets
+   The start of a game. The eye reads whatever is in secrets/ before you
+   do, and covers it up. But it can only look at one thing at a time, and
+   the ink lifts word by word while its attention is elsewhere.
+
+   Three things decide what happens to the text, every frame:
+     watching    the eye is on it: words are inked over, fast
+     distracted  the eye is on something else: words come back, slowly
+     shut        asleep, or squeezed shut: nothing changes either way
+   ===================================================================== */
+const INK = {
+  cover: .02,   // seconds per word to cover the text up
+  lift: .12,    // seconds per word to get it back
+  scan: .3,     // seconds it rests on each word while it stands guard
+};
+const LURE = {
+  hop: .35,     // how far the pointer must go, in eye units, to be worth a look
+  bored: 2,     // seconds until a pointer that goes nowhere new is dull again
+  fedUp: .6,    // more annoyed than this, and it won't be lured at all
+};
+// Try this: LURE.bored = 10 for a very patient eye, or INK.lift = .5 to make every word hurt.
+const CAUGHT = ['where was i.', 'ahem.', 'i was reading that.', 'that was a trick.'];
+
+// So you came here for the answers. Every good student does. They're only scrambled a little.
+const unscramble = s => s.replace(/[a-z]/g, c => String.fromCharCode((c.charCodeAt(0) - 84) % 26 + 97));
+const SECRETS = {
+  'abgr.gkg': [
+    'gb jubrire fvgf qbja urer arkg:',
+    '',
+    "vg ernqf rirelguvat lbh glcr. vg pna'g uryc vg.",
+    "jungrire vg vfa'g zrnag gb funer, vg pbiref hc.",
+    'ohg vg pna bayl ybbx ng bar guvat ng n gvzr.',
+    '',
+    'v uvq gur erfg shegure va, jurer rira gur rlr',
+    'unf orra gbyq abg gb ybbx. vg arire nfxf jul.',
+    'lbh fubhyq.',
+  ].join('\n'),
+};
+
+class Guarded { constructor(text) { this.text = text; } }   // output that the eye covers up
+const guard = {
+  block: null, words: [],         // the text on guard: its element, and {el, str, inked} per word
+  watching: false, scan: 0,       // is the eye on it, and at which word
+  wait: 0, scanWait: 0,           // seconds until the next word changes, or the gaze moves on
+  anchor: [9, 9], luredUntil: 0,  // where the pointer last caught its interest, and for how long
+  typedAt: -9, awaySince: 0, lastCaught: -99,
+};
+const eyesShut = () => sleep.level > .4 || body.squeezed;
+const SHUT = 'secrets/ is shut. so is the eye.';
+function listSecrets() {
+  if (eyesShut()) return SHUT;
+  say('nice try.', {life: 2});
+  return new Guarded(Object.keys(SECRETS).map(name => 'secrets/' + unscramble(name)).join('\n'));
+}
+function readSecret(path) {   // undefined when there is no such secret
+  const name = Object.keys(SECRETS).find(n => 'secrets/' + unscramble(n) === path);
+  if (name) return eyesShut() ? SHUT : new Guarded(unscramble(SECRETS[name]));
+}
+
+// The real words are kept here and never in the page while covered, so selecting or
+// inspecting the text doesn't help.
+function setInk(word, inked) {
+  word.inked = inked;
+  word.el.textContent = inked ? '█'.repeat(word.str.length) : word.str;
+  word.el.className = inked ? '' : 'bare';
+}
+const coverAll = () => { for (const w of guard.words) if (!w.inked) setInk(w, true); };
+function guardText(div, str) {
+  coverAll();   // anything it guarded before stays covered for good
+  div.setAttribute('aria-live', 'off');   // or a screen reader would announce every change
+  guard.block = div; guard.words = []; guard.scan = 0; guard.luredUntil = 0;
+  for (const part of str.split(/(\s+)/)) {
+    if (!part.trim()) { div.append(part); continue; }
+    const word = {el: document.createElement('span'), str: part};
+    setInk(word, true);
+    div.append(word.el); guard.words.push(word);
+  }
+}
+function onShow() {   // is the guarded text on screen: not cleared, scrolled away or behind a closed terminal
+  if (!guard.block?.isConnected || !isOpen()) return false;
+  const text = guard.block.getBoundingClientRect(), view = termOut.getBoundingClientRect();
+  return text.bottom > view.top + 4 && text.top < view.bottom - 4;
+}
+
+// A pointer is only interesting while it keeps going to new places, away from the terminal.
+function updateLure(t) {
+  if (!pointer.eye) return;
+  if (pointer.away || pointer.y < term.getBoundingClientRect().bottom) { guard.luredUntil = 0; return; }
+  const [x, y] = pointer.eye, [ax, ay] = guard.anchor;
+  if (Math.hypot(x - ax, y - ay) > LURE.hop) { guard.anchor = [x, y]; guard.luredUntil = t + LURE.bored; }
+}
+function distracted(t) {
+  if (dizziness() > .5) return true;                  // can't read a thing
+  if (readingTarget(t)) return true;                  // reading what you type under it (section 13), even when annoyed
+  if (reflex.annoyance > LURE.fedUp) return false;    // it knows what you're up to
+  return t < guard.luredUntil || t - body.poke < .7 || t - body.glance < GAZE.glance;
+}
+
+function updateGuard(t, dt) {
+  if (!isOpen()) { guard.watching = false; coverAll(); return; }
+  updateLure(t);
+  if (!onShow()) { guard.watching = false; coverAll(); return; }
+  if (eyesShut()) { guard.watching = false; return; }
+
+  const watching = !distracted(t);
+  if (watching !== guard.watching) {
+    guard.watching = watching; guard.wait = 0;
+    if (!watching) guard.awaySince = t;
+    else if (t - guard.awaySince > 1.5 && t - guard.lastCaught > 8 && guard.words.some(w => !w.inked)) {
+      say(pick(CAUGHT), {life: 1.8}); guard.lastCaught = t;
+    }
+  }
+  // cover or uncover the next words in reading order; a slow frame may owe more than one
+  guard.wait -= dt;
+  while (guard.wait <= 0) {
+    const i = guard.words.findIndex(w => w.inked !== watching);
+    if (i < 0) { guard.wait = 0; break; }
+    setInk(guard.words[i], watching);
+    if (watching) guard.scan = i;
+    guard.wait += watching ? INK.cover : INK.lift;
+  }
+  guard.scanWait -= dt;
+  if (watching && guard.scanWait <= 0) { guard.scan = (guard.scan + 1) % guard.words.length; guard.scanWait = INK.scan; }
+}
+
+// Where the terminal wants the eye: at the caret while you type, or at the text on guard.
+termIn.addEventListener('input', () => { guard.typedAt = now(); });
+function guardTarget(t) {
+  if (!isOpen() || eyesShut() || distracted(t)) return null;
+  if (t - guard.typedAt < 1.2) {
+    const r = termIn.getBoundingClientRect();
+    return gazeFor(toEye(r.left + termIn.selectionStart * 7.7, r.top + r.height / 2));   // 7.7: about one character
+  }
+  if (!guard.watching) return null;
+  const r = guard.words[guard.scan].el.getBoundingClientRect();
+  return gazeFor(toEye(r.left + r.width / 2, r.top + r.height / 2));
+}
 
 /* =====================================================================
    Go
