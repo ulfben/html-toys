@@ -1621,17 +1621,11 @@ function openTerminal(open = term.classList.contains('closed'), {focus = true} =
 const isOpen = () => !term.classList.contains('closed');
 
 const COLOR_NAMES = {white: 0, grey: 0, gray: 0, red: 1, blue: 2, green: 3, amber: 4, orange: 4};
-// Try this: add a file of your own; ls lists it and cat shows it.
-const FILES = {
-  'about.txt': 'Ulf Benjaminsson. Open source developer, and program coordinator for the\nGame Programming minor at Uppsala University, Sweden.\nThis page is one HTML file. View source; it is meant to be read.',
-  'links.txt': ['github.com/ulfben', 'profiles.wordpress.org/ulfben', 'printables.com/@ulfben', '500px.com/p/ulfben'].join('\n'),
-};
 // Try this: add a command, like hi: () => 'hello!'. Each returns its output, or nothing.
 const COMMANDS = {
   help: () => 'help  ls  cat <file>  whoami  say <text>  iris <text>  sleep  wake  dream  color [name|rrggbb]  card  zoom [in|out]  reset  ascii  debug  clear  exit\n...and any word the eye knows.',
-  ls: arg => /^secrets\/?$/.test(arg) ? listSecrets() : Object.keys(FILES).join('  ') + '  secrets/',
-  cat: arg => FILES[arg] ?? readSecret(arg)
-    ?? (/^secrets\/?$/.test(arg) ? 'cat: secrets: Is a directory' : `cat: ${arg || '?'}: No such file`),
+  ls: arg => listFolder(arg),   // the files are in DISK (section 22)
+  cat: arg => readFile(arg),
   whoami: () => 'a visitor. it knows.',
   say: arg => { say(arg || '...'); },
   iris: arg => { showInIris(arg || undefined); },
@@ -1790,16 +1784,93 @@ addEventListener('keydown', e => {
 });
 
 /* =====================================================================
-   22. Secrets
-   The start of a game. The eye reads whatever is in secrets/ before you
-   do, and covers it up. But it can only look at one thing at a time, and
-   the ink lifts word by word while its attention is elsewhere.
+   22. The disk and its secrets
+   The start of a game. DISK holds every file in the terminal, and the
+   rest of the section knows how to treat them. Some files the eye reads
+   before you do, and covers up. But it can only look at one thing at a
+   time, and the ink lifts word by word while its attention is elsewhere.
 
    Three things decide what happens to the text, every frame:
      watching    the eye is on it: words are inked over, fast
      distracted  the eye is on something else: words come back, slowly
      shut        asleep, or squeezed shut: nothing changes either way
    ===================================================================== */
+// So you came here for the answers. Every good student does.
+//
+// Each entry is a path. A path ending in / is a folder, and everything inside a folder
+// inherits its settings, unless it has its own:
+//   text      what cat shows
+//   guarded   the eye covers it up while it watches
+//   when      only there under this condition: one of WHEN, below
+//   shut      the answer when that condition isn't met (inherited too, so set the two together)
+//   say       what the eye says when you list the folder
+// Try this: add a file of your own, like 'diary.txt': {text: 'dear diary'}.
+const DISK = {
+  'about.txt': {text:
+`Ulf Benjaminsson. Open source developer, and program coordinator for the
+Game Programming minor at Uppsala University, Sweden.
+This page is one HTML file. View source; it is meant to be read.`},
+
+  'links.txt': {text:
+`github.com/ulfben
+profiles.wordpress.org/ulfben
+printables.com/@ulfben
+500px.com/p/ulfben`},
+
+  'secrets/': {guarded: true, when: 'awake', shut: 'secrets/ is shut. so is the eye.', say: 'nice try.'},
+
+  // demo text, until the story is written
+  'secrets/note.txt': {text:
+`to whoever sits down here next:
+
+it reads everything you type. it can't help it.
+whatever it isn't meant to share, it covers up.
+but it can only look at one thing at a time.
+
+i hid the rest further in, where even the eye
+has been told not to look. it never asks why.
+you should.`},
+};
+// What it mutters when it finds you reading behind its back.
+const CAUGHT = ['where was i.', 'ahem.', 'i was reading that.', 'that was a trick.'];
+
+const eyesShut = () => sleep.level > .4 || body.squeezed;
+const WHEN = {   // the conditions a file can ask for
+  awake: () => !eyesShut(),
+  asleep: () => sleep.asleep,
+};
+const isThere = file => !file.when || WHEN[file.when]();
+
+// A path's settings: those of the folders it is in, outermost first, then its own.
+function lookUp(path) {
+  const parts = path.split('/'), found = {};
+  parts.forEach((_, i) => Object.assign(found, DISK[parts.slice(0, i + 1).join('/') + (i < parts.length - 1 ? '/' : '')]));
+  return found;
+}
+const cleanPath = (path = '') => path.replace(/^[.~]?(\/+|$)/, '').replace(/\/+$/, '');   // ./secrets/ -> secrets
+const isFolder = path => Object.keys(DISK).some(p => p.startsWith(path + '/'));
+const output = (file, text) => file.guarded && !eyesShut() ? new Guarded(text) : text;   // asleep, it covers up nothing
+
+function listFolder(arg) {
+  const path = cleanPath(arg), folder = path && path + '/';   // '' is the whole disk
+  if (path && !isFolder(path)) return `ls: ${arg}: No such directory`;
+  const names = new Set();
+  for (const p in DISK) {
+    if (p === folder || !p.startsWith(folder)) continue;
+    if (p.endsWith('/') || isThere(lookUp(p))) names.add(p.slice(folder.length).match(/^[^/]+\/?/)[0]);   // "lab/log.txt" counts as "lab/"
+  }
+  const here = lookUp(folder);
+  if (!names.size) return here.shut ?? 'nothing here.';
+  if (here.say) say(here.say, {life: 2});
+  return output(here, path ? [...names].map(n => folder + n).join('\n') : [...names].join('  '));   // in a folder: full paths, ready for cat
+}
+function readFile(arg) {
+  const path = cleanPath(arg), file = lookUp(path), missing = `cat: ${arg || '?'}: No such file`;
+  if (isFolder(path)) return `cat: ${path}: Is a directory`;
+  if (file.text === undefined) return missing;
+  return isThere(file) ? output(file, file.text) : file.shut ?? missing;
+}
+
 const INK = {
   cover: .02,   // seconds per word to cover the text up
   lift: .12,    // seconds per word to get it back
@@ -1811,23 +1882,6 @@ const LURE = {
   fedUp: .6,    // more annoyed than this, and it won't be lured at all
 };
 // Try this: LURE.bored = 10 for a very patient eye, or INK.lift = .5 to make every word hurt.
-const CAUGHT = ['where was i.', 'ahem.', 'i was reading that.', 'that was a trick.'];
-
-// So you came here for the answers. Every good student does. They're only scrambled a little.
-const unscramble = s => s.replace(/[a-z]/g, c => String.fromCharCode((c.charCodeAt(0) - 84) % 26 + 97));
-const SECRETS = {
-  'abgr.gkg': [
-    'gb jubrire fvgf qbja urer arkg:',
-    '',
-    "vg ernqf rirelguvat lbh glcr. vg pna'g uryc vg.",
-    "jungrire vg vfa'g zrnag gb funer, vg pbiref hc.",
-    'ohg vg pna bayl ybbx ng bar guvat ng n gvzr.',
-    '',
-    'v uvq gur erfg shegure va, jurer rira gur rlr',
-    'unf orra gbyq abg gb ybbx. vg arire nfxf jul.',
-    'lbh fubhyq.',
-  ].join('\n'),
-};
 
 class Guarded { constructor(text) { this.text = text; } }   // output that the eye covers up
 const guard = {
@@ -1837,17 +1891,6 @@ const guard = {
   anchor: [9, 9], luredUntil: 0,  // where the pointer last caught its interest, and for how long
   typedAt: -9, awaySince: 0, lastCaught: -99,
 };
-const eyesShut = () => sleep.level > .4 || body.squeezed;
-const SHUT = 'secrets/ is shut. so is the eye.';
-function listSecrets() {
-  if (eyesShut()) return SHUT;
-  say('nice try.', {life: 2});
-  return new Guarded(Object.keys(SECRETS).map(name => 'secrets/' + unscramble(name)).join('\n'));
-}
-function readSecret(path) {   // undefined when there is no such secret
-  const name = Object.keys(SECRETS).find(n => 'secrets/' + unscramble(n) === path);
-  if (name) return eyesShut() ? SHUT : new Guarded(unscramble(SECRETS[name]));
-}
 
 // The real words are kept here and never in the page while covered, so selecting or
 // inspecting the text doesn't help.
