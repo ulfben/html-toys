@@ -1,0 +1,544 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Snail Mail</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #eae8df; --panel: #f9f8f2; --line: #cfcec3;
+  --ink: #263d37; --quiet: #586d62; --accent: #c65435; --green: #2e6d55;
+  font: 15px/1.35 system-ui, sans-serif;
+}
+* { box-sizing: border-box }
+html, body { margin: 0; height: 100%; overflow: hidden }
+body { background: var(--page); color: var(--ink); overscroll-behavior: none }
+button, input { font: inherit; color: inherit }
+button { cursor: pointer; touch-action: manipulation; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; min-height: 42px; padding: 8px 12px; font-weight: 650 }
+button:hover:not(:disabled) { border-color: var(--green) }
+button:disabled { opacity: .46; cursor: default }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--green); outline-offset: 3px }
+main { height: 100%; height: 100dvh; max-width: 1440px; margin: auto; padding: 16px 24px max(16px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 12px }
+header { display: flex; justify-content: space-between; align-items: center; gap: 12px }
+h1 { margin: 0; font: 700 clamp(28px, 4vw, 42px)/1 Georgia, serif; letter-spacing: -.05em }
+.subtitle { margin: 5px 0 0; color: var(--quiet); font-size: .85rem }
+.level-nav { display: flex; align-items: center; gap: 7px; flex-shrink: 0 }
+.level-nav button { font-size: 20px; line-height: 1; width: 42px; padding: 0 }
+#level-number { font-weight: 750; font-variant-numeric: tabular-nums; min-width: 54px; text-align: center }
+.stage { min-height: 0; flex: 1; position: relative; border: 1px solid #bbc6b8; border-radius: 12px; overflow: hidden; background: #dcebe1; isolation: isolate }
+#world { width: 100%; height: 100%; display: block; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab }
+#world.armed { cursor: crosshair }
+.level-info { position: absolute; top: 15px; left: 16px; max-width: calc(100% - 230px); pointer-events: none }
+.level-info h2 { font-size: clamp(18px, 2.5vw, 25px); margin: 0 0 4px; letter-spacing: -.035em }
+.level-info p { margin: 0; color: #426355; font-size: .85rem; max-width: 38ch }
+.map { position: absolute; top: 12px; right: 12px; background: #f9f8f2ed; border: 1px solid #aebfb3; border-radius: 8px; padding: 7px; width: 188px }
+.map label { display: flex; justify-content: space-between; align-items: center; color: var(--quiet); font-size: 11px; font-weight: 700; margin-bottom: 4px }
+#map { display: block; width: 100%; height: 66px; border-radius: 4px; background: #e0ebe0; touch-action: none; cursor: crosshair }
+.stage-status { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-top: -5px; pointer-events: none }
+#status, #clock { background: #f9f8f2ee; color: var(--ink); border: 1px solid #b9c9b9; border-radius: 7px; padding: 7px 10px; font-size: .8rem; font-weight: 650 }
+#clock { flex: none; font-variant-numeric: tabular-nums }
+.controls { padding: 11px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); display: grid; grid-template-columns: minmax(0, 1fr) minmax(230px, .75fr) auto; gap: 12px; align-items: center }
+.section-label { font-size: 11px; color: var(--quiet); font-weight: 800; letter-spacing: .06em; text-transform: uppercase; margin: 0 0 6px }
+#cards { display: flex; gap: 6px; align-items: stretch; min-width: 0; touch-action: none }
+.card { flex: 1 1 58px; min-width: 0; height: 68px; min-height: 0; padding: 5px 3px; border-radius: 8px; display: flex; flex-direction: column; align-items: center; justify-content: center; white-space: nowrap; gap: 1px; user-select: none; touch-action: none }
+.card strong { font-size: 12px; line-height: 1.2 }
+.card small { font-size: 10px; line-height: 1.2; color: var(--quiet); font-variant-numeric: tabular-nums }
+.card .icon { font-size: 20px; line-height: 24px; font-weight: 800 }
+.card[aria-pressed="true"] { background: #f6e5d7; border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent) }
+.card.placed .icon { color: var(--green) }
+.fuse { border-left: 1px solid var(--line); padding-left: 12px; min-width: 0 }
+.fuse-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 1px }
+.fuse-heading .section-label { margin: 0 }
+#fuse-value { font-size: 23px; font-weight: 800; letter-spacing: -.05em; font-variant-numeric: tabular-nums }
+.fuse-row { display: flex; align-items: center; gap: 7px }
+.fuse-row button { width: 42px; min-height: 42px; padding: 3px; font-size: 19px; flex: none }
+input[type=range] { width: 100%; min-width: 0; height: 34px; margin: 0; accent-color: var(--accent); touch-action: none; cursor: pointer }
+.subrow { display: flex; justify-content: space-between; align-items: center; gap: 3px; font-size: 10px; color: var(--quiet); font-variant-numeric: tabular-nums }
+#remove { font-size: 11px; min-height: 26px; padding: 2px 6px; background: transparent }
+.actions { display: flex; flex-direction: column; gap: 6px; min-width: 135px }
+#run { background: var(--green); color: white; border: 1px solid var(--green); font-size: .95rem; min-height: 46px; white-space: nowrap }
+#clear { font-size: .78rem; min-height: 36px }
+@media (max-width: 800px) {
+  main { gap: 8px; padding: 10px 12px max(10px, env(safe-area-inset-bottom)) }
+  .controls { grid-template-columns: minmax(0, 1fr) auto; gap: 7px 12px; padding: 9px }
+  .inventory { grid-column: 1/-1 }
+  .card { height: 57px }
+  .fuse { border: 0; padding: 0 }
+  .actions { min-width: 105px }
+  .subtitle { display: none }
+  .map { width: 132px; padding: 5px; right: 7px; top: 7px }
+  #map { height: 48px }
+  .map label { font-size: 10px }
+  .level-info { top: 8px; left: 9px; max-width: calc(100% - 150px) }
+  .level-info p { font-size: .73rem }
+  .stage-status { margin-top: -3px }
+  #status, #clock { font-size: .72rem; padding: 5px 7px }
+}
+@media (max-height: 540px) and (orientation: landscape) {
+  main { padding: 5px 9px; gap: 5px }
+  h1 { font-size: 26px }
+  .subtitle { display: none }
+  .controls { grid-template-columns: minmax(0, 1fr) minmax(160px,.75fr) auto; padding: 5px }
+  .inventory { grid-column: auto }
+  .card { height: 55px }
+  .section-label { margin-bottom: 2px }
+}
+@media (max-width: 360px) {
+  .level-nav { gap: 4px }
+  .level-nav button { width: 36px }
+  #level-number { min-width: 44px }
+  .card strong { font-size: 11px }
+}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div><h1>Snail Mail</h1><p class="subtitle">Special delivery, by any means necessary.</p></div>
+    <nav class="level-nav" aria-label="Choose level">
+      <button id="prev" aria-label="Previous level">‹</button><span id="level-number"></span><button id="next" aria-label="Next level">›</button>
+    </nav>
+  </header>
+  <section class="stage" aria-label="Playfield">
+    <canvas id="world" aria-label="Drag bombs here, or tap a bomb card and then the field. Drag empty space to pan."></canvas>
+    <div class="level-info"><h2 id="level-title"></h2><p id="level-hint"></p></div>
+    <div class="map"><label for="map">Map <span>Drag to pan</span></label><canvas id="map" aria-label="Level overview and camera position"></canvas></div>
+  </section>
+  <div class="stage-status"><div id="status" role="status" aria-live="polite"></div><div id="clock">0.00 s</div></div>
+  <section class="controls" aria-label="Round controls">
+    <div class="inventory"><p class="section-label">Bomb tray · drag to place</p><div id="cards"></div></div>
+    <div class="fuse">
+      <div class="fuse-heading"><label class="section-label" for="fuse" id="fuse-label">Bomb fuse</label><output id="fuse-value" for="fuse">0.10 s</output></div>
+      <div class="fuse-row"><button id="minus" aria-label="Decrease fuse by 0.01 seconds">−</button><input id="fuse" type="range" min="10" max="300" step="1" value="10"><button id="plus" aria-label="Increase fuse by 0.01 seconds">+</button></div>
+      <div class="subrow"><span>0.10 s</span><button id="remove">Remove bomb</button><span>3.00 s</span></div>
+    </div>
+    <div class="actions"><button id="run">▶ Start round</button><button id="clear">Clear bombs</button></div>
+  </section>
+</main>
+<script>
+'use strict';
+// 1. Level data. Whole world units, with y increasing downwards.
+// JSON-compatible rectangles and spawn objects are independent of art and simulation.
+const LEVELS = [
+  { name: 'First class', hint: 'Put a bomb behind the snail. Reach the green delivery zone.',
+    width: 780, height: 480, spawn: {x: 188, y: 386},
+    goal: {x: 390, y: 338, w: 86, h: 62}, bombs: 1,
+    terrain: [{x: 0, y: 400, w: 780, h: 80}] },
+  { name: 'Over the garden wall', hint: 'Place the bomb behind and a little below the snail to send it over the wall.',
+    width: 940, height: 480, spawn: {x: 188, y: 386},
+    goal: {x: 500, y: 316, w: 112, h: 84}, bombs: 2,
+    terrain: [{x: 0, y: 400, w: 940, h: 80}, {x: 340, y: 310, w: 65, h: 90}] },
+  { name: 'Air mail', hint: 'Chain bombs in mid-air. The far ledge is too high and distant for a single blast.',
+    width: 1560, height: 640, spawn: {x: 192, y: 446},
+    goal: {x: 1370, y: 208, w: 114, h: 102}, bombs: 4,
+    terrain: [{x: 0, y: 460, w: 325, h: 180}, {x: 1270, y: 310, w: 290, h: 330}] }
+];
+
+// 2. Simulation. Integer positions in thousandths of a world unit;
+// velocities in thousandths per tick. One tick is exactly 10 ms.
+const UNIT = 1000, TICK_MS = 10, RADIUS = 14 * UNIT;
+const BLAST_RADIUS = 155, BLAST_SPEED = 14000, GRAVITY = 200;
+const MAX_SPEED = 29000, MAX_TICKS = 800;
+const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
+const fixed = n => n * UNIT;
+const seconds = ticks => `${(ticks / 100).toFixed(2)} s`;
+const contains = (rect, x, y) => x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h;
+function makeRound(level, bombs) {
+  return {
+    snail: {x: fixed(level.spawn.x), y: fixed(level.spawn.y), vx: 0, vy: 0, facing: 1},
+    terrain: level.terrain.map(r => ({x: fixed(r.x), y: fixed(r.y), w: fixed(r.w), h: fixed(r.h)})),
+    bombs: bombs.filter(b => b.x !== null).map(b => ({...b, fired: false})),
+    tick: 0, still: 0, result: '', trace: [{...level.spawn, tick: 0}]
+  };
+}
+function integerSqrt(n) {
+  let root = Math.floor(Math.sqrt(n));
+  // Correct even if square-root rounding straddles an integer boundary.
+  while ((root + 1) * (root + 1) <= n) root++;
+  while (root * root > n) root--;
+  return root;
+}
+function blast(snail, bomb) {
+  const dx = snail.x - fixed(bomb.x), dy = snail.y - fixed(bomb.y);
+  const distance = integerSqrt(dx * dx + dy * dy);
+  const radius = fixed(BLAST_RADIUS);
+  if (distance >= radius) return;
+  const impulse = Math.round(BLAST_SPEED * (radius - distance) / radius);
+  if (distance === 0) { snail.vy -= impulse; return; }
+  snail.vx += Math.round(impulse * dx / distance);
+  snail.vy += Math.round(impulse * dy / distance);
+}
+function overlap(a, b, low, high) { return a > low && b < high; }
+function moveSnail(round, level) {
+  const s = round.snail;
+  // Axis-aligned collision checks crossings so blasts cannot tunnel through walls.
+  s.vx = clamp(s.vx, -MAX_SPEED, MAX_SPEED);
+  s.vy = clamp(s.vy + GRAVITY, -MAX_SPEED, MAX_SPEED);
+  const oldX = s.x, oldY = s.y;
+  s.x += s.vx;
+  for (const r of round.terrain) {
+    if (!overlap(s.y + RADIUS, s.y - RADIUS, r.y, r.y + r.h)) continue;
+    if (s.vx > 0 && oldX + RADIUS <= r.x && s.x + RADIUS >= r.x) s.x = Math.min(s.x, r.x - RADIUS);
+    if (s.vx < 0 && oldX - RADIUS >= r.x + r.w && s.x - RADIUS <= r.x + r.w) s.x = Math.max(s.x, r.x + r.w + RADIUS);
+  }
+  s.x = clamp(s.x, RADIUS, fixed(level.width) - RADIUS);
+  if (s.x !== oldX + s.vx) s.vx = 0;
+  s.y += s.vy;
+  for (const r of round.terrain) {
+    if (!overlap(s.x + RADIUS, s.x - RADIUS, r.x, r.x + r.w)) continue;
+    if (s.vy > 0 && oldY + RADIUS <= r.y && s.y + RADIUS >= r.y) s.y = Math.min(s.y, r.y - RADIUS);
+    if (s.vy < 0 && oldY - RADIUS >= r.y + r.h && s.y - RADIUS <= r.y + r.h) s.y = Math.max(s.y, r.y + r.h + RADIUS);
+  }
+  const grounded = s.vy > 0 && s.y !== oldY + s.vy;
+  if (s.y !== oldY + s.vy) s.vy = 0;
+  s.vx = Math.trunc(s.vx * (grounded ? 97 : 1000) / (grounded ? 100 : 1000));
+  if (grounded && Math.abs(s.vx) < 70) s.vx = 0;
+  if (s.vx) s.facing = Math.sign(s.vx);
+}
+function step(round, level) {
+  if (round.result) return;
+  round.tick++;
+  for (const bomb of round.bombs) {
+    if (bomb.fuse === round.tick) { blast(round.snail, bomb); bomb.fired = true; }
+  }
+  moveSnail(round, level);
+  const s = round.snail;
+  const x = s.x / UNIT, y = s.y / UNIT;
+  if (round.tick % 5 === 0) round.trace.push({x, y, tick: round.tick});
+  if (contains(level.goal, x, y)) round.result = 'won';
+  else if (y > level.height + 70) round.result = 'fell';
+  else {
+    const pending = round.bombs.some(b => !b.fired);
+    round.still = !pending && Math.abs(s.vx) + Math.abs(s.vy) === 0 ? round.still + 1 : 0;
+    if (round.still >= 35 || round.tick >= MAX_TICKS) round.result = 'missed';
+  }
+}
+// 3. Planning state. Bomb positions are stored as whole world units.
+const $ = id => document.getElementById(id);
+const canvas = $('world'), mapCanvas = $('map');
+const ctx = canvas.getContext('2d'), mapCtx = mapCanvas.getContext('2d');
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const coarsePointer = matchMedia('(pointer: coarse)');
+const camera = {x: 0, y: 0, scale: 1, w: 1, h: 1};
+let levelIndex = 0, level, bombs, round, selected = 0, armed = true, mode = 'plan';
+let previousTrace = [], follow = true, dirty = true, preview = null;
+let accumulation = 0, lastFrame = 0;
+const change = () => { dirty = true; };
+function loadLevel(index) {
+  cancelGesture();
+  levelIndex = clamp(index, 0, LEVELS.length - 1);
+  level = LEVELS[levelIndex];
+  bombs = Array.from({length: level.bombs}, (_, i) => ({id: i, x: null, y: null, fuse: 10 + i * 40}));
+  selected = 0; armed = true; previousTrace = []; mode = 'plan'; round = makeRound(level, bombs);
+  $('level-number').textContent = `${levelIndex + 1} / ${LEVELS.length}`;
+  $('level-title').textContent = level.name; $('level-hint').textContent = level.hint;
+  $('prev').disabled = levelIndex === 0; $('next').disabled = levelIndex === LEVELS.length - 1;
+  buildCards(); resize(); recenter(); updateControls();
+}
+function buildCards() {
+  const tray = $('cards'); tray.replaceChildren();
+  const center = document.createElement('button'); center.className = 'card';
+  center.innerHTML = '<span class="icon">⌖</span><strong>Snail</strong><small>Recenter</small>';
+  center.addEventListener('click', () => { armed = false; recenter(); updateControls(); }); tray.append(center);
+  for (const bomb of bombs) {
+    const card = document.createElement('button'); card.className = 'card'; card.dataset.bomb = bomb.id;
+    card.innerHTML = `<span class="icon">●</span><strong>Bomb ${bomb.id + 1}</strong><small></small>`;
+    card.addEventListener('pointerdown', e => startCard(e, bomb.id));
+    card.addEventListener('click', e => { if (e.detail === 0 && mode === 'plan') selectBomb(bomb.id, true); });
+    tray.append(card);
+  }
+}
+function selectBomb(id, place = false) {
+  selected = id; armed = place; updateControls();
+}
+function updateControls() {
+  const planning = mode === 'plan', bomb = bombs[selected];
+  for (const card of $('cards').querySelectorAll('[data-bomb]')) {
+    const b = bombs[Number(card.dataset.bomb)];
+    const runtimeBomb = round.bombs.find(other => other.id === b.id);
+    card.classList.toggle('placed', b.x !== null);
+    card.querySelector('.icon').textContent = runtimeBomb?.fired && !planning ? '✳' : b.x !== null ? '✓' : '●';
+    card.setAttribute('aria-pressed', String(b.id === selected && planning));
+    const remaining = planning ? b.fuse : Math.max(0, b.fuse - round.tick);
+    card.querySelector('small').textContent = b.x === null ? seconds(b.fuse) : runtimeBomb?.fired && !planning ? 'Fired' : seconds(remaining);
+    card.disabled = !planning;
+  }
+  $('fuse-label').textContent = `Bomb ${selected + 1} fuse`;
+  $('fuse-value').textContent = seconds(bomb.fuse); $('fuse').value = bomb.fuse;
+  $('fuse').disabled = !planning; $('minus').disabled = !planning || bomb.fuse <= 10; $('plus').disabled = !planning || bomb.fuse >= 300;
+  $('remove').disabled = !planning || bomb.x === null;
+  $('run').disabled = planning && !bombs.some(b => b.x !== null);
+  $('run').textContent = mode === 'run' ? '■ Stop round' : mode === 'result' ? '↺ Try again' : '▶ Start round';
+  $('clear').disabled = !planning || !bombs.some(b => b.x !== null);
+  canvas.classList.toggle('armed', planning && armed);
+  let message = armed ? (coarsePointer.matches ? 'Aim above your finger · two fingers to pan' : 'Click to place · right-drag to pan') : 'Drag bombs to move them · drag empty space to pan';
+  if (mode === 'run') message = 'Delivery in progress…';
+  if (mode === 'result') message = {won: 'Delivered! Try the next level.', fell: 'Lost in transit. Adjust the bombs and try again.', missed: 'Delivery missed. Adjust the bombs and try again.'}[round.result];
+  if ($('status').textContent !== message) $('status').textContent = message;
+  $('clock').textContent = seconds(round.tick);
+  change();
+}
+function setFuse(value) { bombs[selected].fuse = clamp(Math.round(value), 10, 300); updateControls(); }
+$('fuse').addEventListener('input', e => setFuse(Number(e.target.value)));
+$('minus').addEventListener('click', () => setFuse(bombs[selected].fuse - 1));
+$('plus').addEventListener('click', () => setFuse(bombs[selected].fuse + 1));
+$('remove').addEventListener('click', () => { Object.assign(bombs[selected], {x: null, y: null}); armed = true; updateControls(); });
+$('clear').addEventListener('click', () => { bombs.forEach(b => Object.assign(b, {x: null, y: null})); previousTrace = []; armed = true; updateControls(); });
+$('prev').addEventListener('click', () => loadLevel(levelIndex - 1));
+$('next').addEventListener('click', () => loadLevel(levelIndex + 1));
+$('run').addEventListener('click', () => {
+  cancelGesture();
+  if (mode !== 'plan') {
+    previousTrace = round.trace.slice(); round = makeRound(level, bombs);
+    mode = 'plan'; armed = false; recenter();
+  } else {
+    round = makeRound(level, bombs); mode = 'run'; accumulation = 0; lastFrame = performance.now(); recenter();
+  }
+  updateControls();
+});
+
+// 4. Camera and pointer input. Pointer capture keeps a drag active outside the tray.
+function limitCamera() {
+  const visibleW = camera.w / camera.scale, visibleH = camera.h / camera.scale;
+  camera.x = visibleW > level.width ? (level.width - visibleW) / 2 : clamp(camera.x, 0, level.width - visibleW);
+  camera.y = visibleH > level.height ? (level.height - visibleH) / 2 : clamp(camera.y, 0, level.height - visibleH);
+  change();
+}
+function recenter() {
+  const s = round.snail; follow = true;
+  camera.x = s.x / UNIT - camera.w / camera.scale * .38;
+  camera.y = s.y / UNIT - camera.h / camera.scale * .73;
+  limitCamera();
+}
+function sizeCanvas(element, context) {
+  const r = element.getBoundingClientRect();
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  element.width = Math.max(1, Math.round(r.width * dpr)); element.height = Math.max(1, Math.round(r.height * dpr));
+  context.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return {w: r.width, h: r.height};
+}
+function resize() {
+  Object.assign(camera, sizeCanvas(canvas, ctx)); sizeCanvas(mapCanvas, mapCtx);
+  camera.scale = clamp(camera.h / 500, .55, 1.45);
+  limitCamera();
+}
+new ResizeObserver(() => { resize(); }).observe(canvas);
+const pointers = new Map();
+let gesture = null;
+function cancelGesture() { gesture = null; pointers.clear(); preview = null; change(); }
+function point(e) { return {x: e.clientX, y: e.clientY}; }
+function local(p) { const rect = canvas.getBoundingClientRect(); return {x: p.x - rect.left, y: p.y - rect.top}; }
+function worldPoint(p) { return {x: p.x / camera.scale + camera.x, y: p.y / camera.scale + camera.y}; }
+function bombAt(p) {
+  const w = worldPoint(local(p));
+  return bombs.find(b => b.x !== null && Math.hypot(w.x - b.x, w.y - b.y) <= 23 / camera.scale);
+}
+function capture(e) { e.currentTarget.setPointerCapture(e.pointerId); pointers.set(e.pointerId, point(e)); }
+function startCard(e, id) {
+  if (mode !== 'plan' || e.button !== 0 || gesture) return;
+  capture(e); selectBomb(id, true);
+  gesture = {type: 'place', id, pointer: e.pointerId, start: point(e), touch: e.pointerType === 'touch', offset: -65, moved: false};
+}
+function beginPan() {
+  preview = null; follow = false;
+  gesture = {type: 'pan', last: centroid()}; change();
+}
+function centroid() {
+  const ps = [...pointers.values()];
+  return {x: ps.reduce((n, p) => n + p.x, 0) / ps.length, y: ps.reduce((n, p) => n + p.y, 0) / ps.length};
+}
+function updatePreview(p) {
+  const q = local(p);
+  // The aim point may be inside the field while a finger is over the controls.
+  // This lets players reach the bottom edge without covering the bomb.
+  if (gesture.touch) q.y += gesture.offset;
+  if (q.x < 0 || q.x > camera.w || q.y < 0 || q.y > camera.h) { preview = null; change(); return; }
+  const w = worldPoint(q);
+  preview = {id: gesture.id, x: clamp(Math.round(w.x), 0, level.width), y: clamp(Math.round(w.y), 0, level.height), pointer: local(p)};
+  change();
+}
+canvas.addEventListener('pointerdown', e => {
+  if (e.button !== 0 && e.button !== 1 && e.button !== 2) return;
+  capture(e);
+  if (pointers.size > 1 || mode !== 'plan' || e.button !== 0) { beginPan(); return; }
+  const hit = bombAt(point(e));
+  const offset = local(point(e)).y < 65 ? 65 : -65;
+  if (hit && (!armed || hit.id === selected)) {
+    selectBomb(hit.id); gesture = {type: 'place', id: hit.id, pointer: e.pointerId, start: point(e), touch: e.pointerType === 'touch', offset, moved: false};
+  } else if (armed) {
+    gesture = {type: 'place', id: selected, pointer: e.pointerId, start: point(e), touch: e.pointerType === 'touch', offset, moved: true};
+    updatePreview(point(e));
+  } else beginPan();
+});
+function pointerMove(e) {
+  if (!pointers.has(e.pointerId) || !gesture) return;
+  const p = point(e); pointers.set(e.pointerId, p);
+  if (gesture.type === 'pan') {
+    const center = centroid(); camera.x -= (center.x - gesture.last.x) / camera.scale; camera.y -= (center.y - gesture.last.y) / camera.scale;
+    gesture.last = center; limitCamera();
+  } else if (gesture.pointer === e.pointerId) {
+    if (Math.hypot(p.x - gesture.start.x, p.y - gesture.start.y) > 4) gesture.moved = true;
+    if (gesture.moved) updatePreview(p);
+  }
+}
+function pointerEnd(e, cancelled = false) {
+  if (!pointers.has(e.pointerId)) return;
+  if (gesture?.type === 'place' && gesture.pointer === e.pointerId) {
+    if (!cancelled && gesture.moved) {
+      updatePreview(point(e));
+      if (preview) { const b = bombs[gesture.id]; b.x = preview.x; b.y = preview.y; armed = false; }
+    }
+    preview = null;
+  }
+  pointers.delete(e.pointerId);
+  if (pointers.size && gesture?.type === 'pan') gesture.last = centroid();
+  else gesture = null;
+  updateControls();
+}
+window.addEventListener('pointermove', pointerMove);
+window.addEventListener('pointerup', e => pointerEnd(e));
+window.addEventListener('pointercancel', e => pointerEnd(e, true));
+window.addEventListener('lostpointercapture', e => pointerEnd(e, true));
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('wheel', e => {
+  e.preventDefault(); follow = false;
+  camera.x += (e.shiftKey ? e.deltaY : e.deltaX) / camera.scale;
+  camera.y += (e.shiftKey ? 0 : e.deltaY) / camera.scale; limitCamera();
+}, {passive: false});
+function mapGeometry() {
+  const box = mapCanvas.getBoundingClientRect();
+  const scale = Math.min(box.width / level.width, box.height / level.height);
+  return {scale, x: (box.width - level.width * scale) / 2, y: (box.height - level.height * scale) / 2, w: box.width, h: box.height};
+}
+function panMap(e) {
+  const m = mapGeometry(), r = mapCanvas.getBoundingClientRect(); follow = false;
+  camera.x = (e.clientX - r.left - m.x) / m.scale - camera.w / camera.scale / 2;
+  camera.y = (e.clientY - r.top - m.y) / m.scale - camera.h / camera.scale / 2; limitCamera();
+}
+mapCanvas.addEventListener('pointerdown', e => { mapCanvas.setPointerCapture(e.pointerId); panMap(e); });
+mapCanvas.addEventListener('pointermove', e => { if (mapCanvas.hasPointerCapture(e.pointerId)) panMap(e); });
+// 5. Artwork. Replace these drawing functions to change the visual style.
+const COLORS = {sky: '#e1eee3', grid: '#cdded1', soil: '#aab49b', soilLine: '#91a187', grass: '#587d59', goal: '#479b70', ink: '#29473c', shell: '#e59d60', shellLine: '#a45b40', snail: '#f6d2a0', bomb: '#364842', fuse: '#d46b45'};
+function circle(context, x, y, radius, fill, stroke = null) {
+  context.beginPath(); context.arc(x, y, radius, 0, Math.PI * 2); context.fillStyle = fill; context.fill();
+  if (stroke) { context.strokeStyle = stroke; context.stroke(); }
+}
+function line(context, x1, y1, x2, y2, color, width = 1) {
+  context.beginPath(); context.moveTo(x1, y1); context.lineTo(x2, y2); context.strokeStyle = color; context.lineWidth = width; context.stroke();
+}
+function drawTerrain() {
+  for (const r of level.terrain) {
+    ctx.fillStyle = COLORS.soil; ctx.fillRect(r.x, r.y, r.w, r.h);
+    ctx.strokeStyle = COLORS.soilLine; ctx.lineWidth = 1; ctx.strokeRect(r.x, r.y, r.w, r.h);
+    ctx.fillStyle = COLORS.grass; ctx.fillRect(r.x, r.y, r.w, 5);
+    for (let x = r.x + 12; x < r.x + r.w; x += 32) {
+      line(ctx, x, r.y + 3, x + 3, r.y - 3, COLORS.grass, 1.5);
+      for (let y = r.y + 22; y < r.y + r.h; y += 24) line(ctx, x, y, x + 7, y + 3, COLORS.soilLine);
+    }
+  }
+}
+function drawGoal(g) {
+  ctx.fillStyle = '#6fba883d'; ctx.fillRect(g.x, g.y, g.w, g.h);
+  ctx.setLineDash([6, 4]); ctx.strokeStyle = COLORS.goal; ctx.lineWidth = 2; ctx.strokeRect(g.x, g.y, g.w, g.h); ctx.setLineDash([]);
+  ctx.font = 'bold 12px system-ui'; ctx.textAlign = 'center'; ctx.fillStyle = '#28684b'; ctx.fillText('DELIVERY', g.x + g.w / 2, g.y - 8);
+  const x = g.x + g.w / 2, y = g.y + g.h - 18;
+  ctx.fillStyle = COLORS.goal; ctx.fillRect(x - 15, y - 11, 30, 22);
+  line(ctx, x - 15, y - 11, x, y + 1, '#e1eee3', 1.5); line(ctx, x + 15, y - 11, x, y + 1, '#e1eee3', 1.5);
+}
+function drawSnail(s) {
+  ctx.save(); ctx.translate(s.x / UNIT, s.y / UNIT); ctx.scale(s.facing, 1);
+  ctx.fillStyle = COLORS.snail; ctx.strokeStyle = COLORS.ink; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(-20, 12); ctx.quadraticCurveTo(-13, 2, 4, 4); ctx.quadraticCurveTo(10, -5, 16, -5); ctx.quadraticCurveTo(26, -4, 21, 8); ctx.quadraticCurveTo(14, 14, -20, 14); ctx.closePath(); ctx.fill(); ctx.stroke();
+  line(ctx, 14, -3, 10, -15, COLORS.ink, 1.5); line(ctx, 20, -3, 23, -15, COLORS.ink, 1.5);
+  circle(ctx, 10, -15, 2.7, COLORS.ink); circle(ctx, 23, -15, 2.7, COLORS.ink);
+  circle(ctx, -5, -2, 15, COLORS.shell, COLORS.ink);
+  ctx.beginPath(); ctx.strokeStyle = COLORS.shellLine; ctx.lineWidth = 2;
+  for (let i = 0; i <= 45; i++) {
+    const a = i / 45 * Math.PI * 3.5, r = 11 * (1 - i / 45);
+    const x = -5 + Math.cos(a) * r, y = -2 + Math.sin(a) * r;
+    if (!i) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+  }
+  ctx.stroke(); ctx.restore();
+}
+function drawBomb(b, active, remaining, ghost = false) {
+  if (active || ghost) {
+    ctx.beginPath(); ctx.arc(b.x, b.y, BLAST_RADIUS, 0, Math.PI * 2);
+    ctx.fillStyle = '#d46b450c'; ctx.fill(); ctx.strokeStyle = '#c6543577'; ctx.lineWidth = 1; ctx.setLineDash([5, 7]); ctx.stroke(); ctx.setLineDash([]);
+    line(ctx, b.x - 19, b.y, b.x + 19, b.y, COLORS.fuse); line(ctx, b.x, b.y - 19, b.x, b.y + 19, COLORS.fuse);
+  }
+  if (ghost) ctx.globalAlpha = .85;
+  circle(ctx, b.x, b.y, 10, COLORS.bomb, '#f8f5e7');
+  line(ctx, b.x + 4, b.y - 8, b.x + 10, b.y - 15, COLORS.fuse, 2); circle(ctx, b.x + 10, b.y - 15, 2.5, '#e8a34c');
+  ctx.fillStyle = '#fff8e9'; ctx.font = 'bold 10px system-ui'; ctx.textAlign = 'center'; ctx.fillText(b.id + 1, b.x, b.y + 3.5);
+  ctx.font = 'bold 12px system-ui'; ctx.fillStyle = COLORS.ink; ctx.fillText(seconds(remaining), b.x, b.y + 27);
+  ctx.globalAlpha = 1;
+}
+function drawTrace(trace, showTime) {
+  let label = null;
+  for (const p of trace) {
+    circle(ctx, p.x, p.y, 2.1, '#526b6059');
+    if (showTime && p.tick % 25 === 0 && (!label || Math.hypot(p.x - label.x, p.y - label.y) > 65)) {
+      ctx.font = '10px system-ui'; ctx.textAlign = 'center'; ctx.fillStyle = '#426355';
+      ctx.fillText(seconds(p.tick), p.x, p.y - 7);
+      label = p;
+    }
+  }
+}
+function drawWorld() {
+  ctx.fillStyle = '#d1ded1'; ctx.fillRect(0, 0, camera.w, camera.h);
+  ctx.save(); ctx.scale(camera.scale, camera.scale); ctx.translate(-camera.x, -camera.y);
+  ctx.fillStyle = COLORS.sky; ctx.fillRect(0, 0, level.width, level.height);
+  for (let x = 0; x <= level.width; x += 40) line(ctx, x, 0, x, level.height, COLORS.grid, .7);
+  for (let y = 0; y <= level.height; y += 40) line(ctx, 0, y, level.width, y, COLORS.grid, .7);
+  drawTerrain(); drawGoal(level.goal);
+  drawTrace(mode === 'plan' ? previousTrace : round.trace, mode === 'plan');
+  const visibleBombs = mode === 'plan' ? bombs : round.bombs;
+  for (const b of visibleBombs) {
+    if (b.x === null || (preview && preview.id === b.id)) continue;
+    if (!b.fired) drawBomb(b, mode === 'plan' && selected === b.id, mode === 'plan' ? b.fuse : Math.max(0, b.fuse - round.tick));
+    else if (!reducedMotion && round.tick - b.fuse < 22) {
+      const life = (round.tick - b.fuse) / 22;
+      ctx.globalAlpha = 1 - life; circle(ctx, b.x, b.y, 18 + life * BLAST_RADIUS, '#e8a34c40', COLORS.fuse); ctx.globalAlpha = 1;
+    }
+  }
+  drawSnail(round.snail);
+  if (preview) drawBomb(preview, true, bombs[preview.id].fuse, true);
+  ctx.restore();
+  if (preview && gesture?.touch) {
+    const x = (preview.x - camera.x) * camera.scale, y = (preview.y - camera.y) * camera.scale;
+    line(ctx, x, y, preview.pointer.x, preview.pointer.y, COLORS.fuse, 1.5);
+    circle(ctx, x, y, 4, '#fff8e9', COLORS.fuse);
+  }
+}
+function drawMap() {
+  const m = mapGeometry(); mapCtx.fillStyle = '#e0ebe0'; mapCtx.fillRect(0, 0, m.w, m.h);
+  mapCtx.save(); mapCtx.translate(m.x, m.y); mapCtx.scale(m.scale, m.scale);
+  for (const r of level.terrain) { mapCtx.fillStyle = COLORS.soilLine; mapCtx.fillRect(r.x, r.y, r.w, r.h); }
+  const g = level.goal; mapCtx.fillStyle = COLORS.goal; mapCtx.fillRect(g.x, g.y, g.w, g.h);
+  for (const b of (mode === 'plan' ? bombs : round.bombs)) if (b.x !== null && !b.fired) circle(mapCtx, b.x, b.y, 3 / m.scale, COLORS.fuse);
+  if (preview) circle(mapCtx, preview.x, preview.y, 3 / m.scale, COLORS.fuse);
+  circle(mapCtx, round.snail.x / UNIT, round.snail.y / UNIT, 4 / m.scale, COLORS.ink);
+  const left = Math.max(0, camera.x), top = Math.max(0, camera.y);
+  const right = Math.min(level.width, camera.x + camera.w / camera.scale), bottom = Math.min(level.height, camera.y + camera.h / camera.scale);
+  mapCtx.strokeStyle = '#29473c'; mapCtx.lineWidth = 1.3 / m.scale; mapCtx.strokeRect(left, top, right - left, bottom - top);
+  mapCtx.restore();
+}
+
+// 6. The animation loop consumes fixed ticks; drawing is skipped when idle.
+function frame(now) {
+  if (mode === 'run') {
+    accumulation += Math.min(120, Math.max(0, now - lastFrame));
+    while (accumulation >= TICK_MS && !round.result) { step(round, level); accumulation -= TICK_MS; }
+    if (follow) recenter();
+    if (round.result) { mode = 'result'; previousTrace = round.trace.slice(); }
+    updateControls();
+  }
+  lastFrame = now;
+  if (dirty) { drawWorld(); drawMap(); dirty = false; }
+  requestAnimationFrame(frame);
+}
+loadLevel(0); requestAnimationFrame(frame);
+</script>
+</body>
+</html>
