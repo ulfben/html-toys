@@ -49,6 +49,9 @@ h1 { margin: 0; font: 700 clamp(28px, 4vw, 42px)/1 Georgia, serif; letter-spacin
 #status, #clock { background: #f9f8f2ee; color: var(--ink); border: 1px solid #b9c9b9; border-radius: 7px; padding: 7px 10px; font-size: .8rem; font-weight: 650 }
 #clock { flex: none; font-variant-numeric: tabular-nums }
 #debug, #share { background: transparent; color: var(--quiet); border: 1px solid var(--line); font-size: .75rem; min-height: 32px; padding: 4px 8px }
+#share { display: inline-flex; align-items: center; gap: 5px; background: #dcebe1; color: var(--green); border-color: #9ebfae }
+#share:hover:not(:disabled) { background: #c9e2d4 }
+#share svg { flex: none; width: 15px; height: 15px }
 #debug[aria-pressed="true"] { color: var(--accent); background: #f6e5d7; border-color: var(--accent) }
 .controls { padding: 11px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); display: grid; grid-template-columns: minmax(0, 1fr) minmax(230px, .75fr) auto; gap: 12px; align-items: center }
 .section-label { font-size: 11px; color: var(--quiet); font-weight: 800; letter-spacing: .06em; text-transform: uppercase; margin: 0 0 6px }
@@ -132,7 +135,7 @@ input[type=range] { width: 100%; min-width: 0; height: 34px; margin: 0; accent-c
       <div class="game-meta">
         <p class="subtitle">Special delivery, by any means necessary.</p>
         <!-- Increment this build number for each commit that changes this file. -->
-        <span class="build">Build 5</span>
+        <span class="build">Build 6</span>
       </div>
     </div>
     <nav class="level-nav" aria-label="Choose level">
@@ -145,7 +148,10 @@ input[type=range] { width: 100%; min-width: 0; height: 34px; margin: 0; accent-c
     <div class="map" id="map-panel"><label for="map">Map <span>Drag to pan</span></label><canvas id="map" aria-label="Level overview and camera position"></canvas></div>
     <div id="victory" class="victory" hidden><div aria-hidden="true">✓</div><h2>Delivered!</h2><p id="victory-detail"></p></div>
   </section>
-  <div class="stage-status"><div id="status" role="status" aria-live="polite"></div><div class="stage-tools"><button id="share" aria-label="Share level">Share</button><button id="debug" aria-pressed="false" title="Toggle debug overlays">Debug</button><div id="clock">0.00 s</div></div></div>
+  <div class="stage-status"><div id="status" role="status" aria-live="polite"></div><div class="stage-tools">
+    <button id="share" aria-label="Share level"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.6 10.5 15.4 6.5 M8.6 13.5 15.4 17.5"/><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/></svg>Share</button>
+    <button id="debug" aria-pressed="false" title="Toggle debug overlays">Debug</button><div id="clock">0.00 s</div>
+  </div></div>
   <section class="controls" aria-label="Round controls">
     <div class="inventory">
       <div class="inventory-heading"><p class="section-label">Bomb tray · drag to place</p><div id="tray-nav" hidden><button id="tray-prev" aria-label="Previous bomb cards">‹</button><span id="tray-page"></span><button id="tray-next" aria-label="Next bomb cards">›</button></div></div>
