@@ -42,7 +42,8 @@ h1 { margin: 0; font: 700 clamp(24px, 3.2vw, 36px)/1 Georgia, serif; letter-spac
 .game-meta { display: flex; align-items: baseline; gap: 8px; min-width: 0; color: var(--ink) }
 .build { color: var(--quiet); font-size: .72rem; white-space: nowrap; font-variant-numeric: tabular-nums }
 .level-nav { grid-column: 1/-1; justify-self: center; display: flex; align-items: center; gap: 8px; width: min(100%, 560px); border: 1px solid #c9cbbd; border-radius: 999px; background: #f9f8f2f2; box-shadow: 0 2px 6px #263d3715 }
-.level-nav button { font-size: 25px; line-height: 1; width: 38px; min-height: 34px; padding: 0; flex: none; background: transparent; border: 0; border-radius: 999px; pointer-events: auto }
+.level-nav button { display: grid; place-items: center; width: 38px; min-height: 34px; padding: 0; flex: none; background: transparent; border: 0; border-radius: 999px; pointer-events: auto }
+.level-nav button svg { width: 20px; height: 20px }
 .level-nav button:hover:not(:disabled) { background: #dcebe1 }
 .level-heading { display: flex; justify-content: center; align-items: baseline; gap: 12px; min-width: 0; flex: 1 }
 #level-number { font-weight: 750; font-variant-numeric: tabular-nums; min-width: 54px; text-align: center }
@@ -76,8 +77,8 @@ h1 { margin: 0; font: 700 clamp(24px, 3.2vw, 36px)/1 Georgia, serif; letter-spac
 #more-tools summary { list-style: none }
 #more-tools summary::-webkit-details-marker { display: none }
 #more-tools summary:focus-visible { outline: 2px solid var(--green); outline-offset: 3px }
-#more-tools .menu { position: absolute; top: calc(100% + 6px); right: 0; padding: 5px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 4px 12px #263d3726 }
-#debug { min-height: 36px; padding: 5px 10px; white-space: nowrap; font-size: .85rem }
+#more-tools .menu { position: absolute; top: calc(100% + 6px); right: 0; display: grid; gap: 4px; padding: 5px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 4px 12px #263d3726 }
+#more-tools .menu button { min-height: 36px; padding: 5px 10px; white-space: nowrap; font-size: .85rem; text-align: left }
 #debug[aria-pressed="true"] { color: var(--accent); background: #f6e5d7; border-color: var(--accent) }
 #debug[aria-pressed="true"]::before { content: '✓ ' }
 #more-tools:has(#debug[aria-pressed="true"]) summary { color: var(--accent); border-color: var(--accent) }
@@ -109,9 +110,12 @@ input[type=range] { width: 100%; min-width: 0; height: 34px; margin: 0; accent-c
 #run { background: var(--green); color: white; border: 1px solid var(--green); font-size: .95rem; min-height: 46px; white-space: nowrap }
 #run.tutorial-ready { box-shadow: 0 0 0 3px #8ac5a5 }
 #clear { font-size: .78rem; min-height: 36px }
-#share-dialog, #share-error-dialog, #open-code-dialog { color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; width: min(520px, calc(100% - 24px)); padding: 20px }
-#share-dialog::backdrop, #share-error-dialog::backdrop, #open-code-dialog::backdrop { background: #263d3766 }
-#share-dialog h2, #share-error-dialog h2, #open-code-dialog h2 { margin: 0 0 10px; font-size: 1.25rem }
+dialog { color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; width: min(520px, calc(100% - 24px)); padding: 20px }
+dialog::backdrop { background: #263d3766 }
+dialog h2 { margin: 0 0 10px; font-size: 1.25rem }
+#credits-dialog { width: min(360px, calc(100% - 24px)) }
+#credits-dialog p { margin: 12px 0; line-height: 1.6 }
+#credits-dialog a { color: var(--green) }
 #share-error-dialog p { margin: 8px 0; color: var(--quiet); font-size: .9rem; overflow-wrap: anywhere }
 #share-error-reason { font-weight: 650 }
 .share-format { display: flex; gap: 6px; margin-bottom: 10px }
@@ -190,20 +194,20 @@ input[type=range] { width: 100%; min-width: 0; height: 34px; margin: 0; accent-c
       <div class="game-meta">
         <h1>Snail Mail</h1>
         <!-- Increment this build number for each commit that changes this file. -->
-        <span class="build">Build <span id="build-number">10</span></span>
+        <span class="build">Build <span id="build-number">11</span></span>
       </div>
       <div class="stage-tools" aria-label="Game tools">
         <button id="share" aria-label="Share setup" title="Share current setup"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.6 10.5 15.4 6.5 M8.6 13.5 15.4 17.5"/><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/></svg></button>
         <button id="open-code" aria-label="Open share code or link" title="Open a shared puzzle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 19V5a1 1 0 0 1 1-1h5l3 3h8a1 1 0 0 1 1 1v2M3 19l3-9h16l-3 9Z"/></svg></button>
         <details id="more-tools">
           <summary aria-label="More tools" title="More tools"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></summary>
-          <div class="menu"><button id="debug" aria-pressed="false" title="Toggle debug overlays">Debug overlays</button></div>
+          <div class="menu"><button id="debug" aria-pressed="false" title="Toggle debug overlays">Debug overlays</button><button id="credits" title="View game credits">Credits</button></div>
         </details>
       </div>
       <nav class="level-nav" aria-label="Choose level">
-        <button id="prev" aria-label="Previous level">‹</button>
+        <button id="prev" aria-label="Previous level"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 7-5 5 5 5"/></svg></button>
         <div class="level-heading"><span id="level-number"></span><h2 id="level-title"></h2></div>
-        <button id="next" aria-label="Next level">›</button>
+        <button id="next" aria-label="Next level"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m10 7 5 5-5 5"/></svg></button>
       </nav>
       <p id="level-hint" hidden></p>
     </header>
@@ -249,6 +253,12 @@ input[type=range] { width: 100%; min-width: 0; height: 34px; margin: 0; accent-c
   <textarea id="open-code-input" rows="4" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
   <p id="open-code-feedback" role="alert"></p>
   <div class="share-actions"><button id="load-code">Open</button><button id="close-code">Cancel</button></div>
+</dialog>
+<dialog id="credits-dialog" aria-labelledby="credits-title">
+  <h2 id="credits-title">Snail Mail · Credits</h2>
+  <p><strong>Game design and playtesting</strong><br><a href="https://ulfbenjaminsson.com/" target="_blank" rel="noopener noreferrer">Ulf Benjaminsson</a></p>
+  <p><strong>Code</strong><br>OpenAI Codex</p>
+  <form method="dialog" class="share-actions"><button autofocus>Close</button></form>
 </dialog>
 <script>
 'use strict';
@@ -1083,6 +1093,11 @@ const moreTools = $('more-tools');
 $('debug').addEventListener('click', () => {
   debug = !debug; $('debug').setAttribute('aria-pressed', String(debug)); moreTools.open = false;
   moreTools.querySelector('summary').focus({preventScroll: true}); change();
+});
+$('credits').addEventListener('click', () => {
+  moreTools.open = false;
+  moreTools.querySelector('summary').focus({preventScroll: true});
+  $('credits-dialog').showModal();
 });
 document.addEventListener('pointerdown', e => { if (!moreTools.contains(e.target)) moreTools.open = false; });
 document.addEventListener('keydown', e => {
