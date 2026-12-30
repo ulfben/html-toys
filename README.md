@@ -6,9 +6,9 @@ My homepage and a collection of small web experiments. Every page is one self-co
 
 | Page | What it is |
 |---|---|
-| [`index.html`](index.html) | The homepage: an ASCII-rendered eye that watches your cursor, with links on a card. |
+| [`index.html`](https://ulfben.github.io/html-toys/) | The homepage: an ASCII-rendered eye that watches your cursor, with links on a card. |
 | `toys/` | Standalone experiments, one folder each. |
-| [Snail Mail](toys/snailmail.html) | Guide a snail to its destination by placing bombs and setting their fuses. |
+| [Snail Mail](https://ulfben.github.io/html-toys/toys/snailmail.html) | Guide a snail to its destination by placing bombs and setting their fuses. |
 
 ### Homepage controls
 
