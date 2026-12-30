@@ -82,9 +82,14 @@ input[type=range] { width: 100%; min-width: 0; height: 34px; margin: 0; accent-c
 #share-dialog { color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; width: min(520px, calc(100% - 24px)); padding: 20px }
 #share-dialog::backdrop { background: #263d3766 }
 #share-dialog h2 { margin: 0 0 10px; font-size: 1.25rem }
+.share-format { display: flex; gap: 6px; margin-bottom: 10px }
+.share-format button { flex: 1; min-height: 36px; font-size: .85rem }
+.share-format button[aria-pressed="true"] { background: #dcebe1; color: var(--green); border-color: var(--green) }
 #share-url { display: block; overflow-wrap: anywhere; max-height: 36vh; overflow-y: auto; user-select: all; -webkit-user-select: all; background: var(--page); border-radius: 6px; padding: 10px; font: .8rem/1.5 ui-monospace, monospace }
-.share-actions { display: flex; justify-content: flex-end; gap: 8px; align-items: center; margin-top: 12px }
-#share-feedback { flex: 1; font-size: .8rem; color: var(--quiet) }
+#share-url.word-code { font: .95rem/1.6 system-ui, sans-serif }
+.share-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; align-items: center; margin-top: 12px }
+#share-feedback { flex: 1 1 100%; font-size: .8rem; color: var(--quiet) }
+#share-feedback:empty { display: none }
 @media (max-width: 1050px) {
   #cards.many { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px }
   #cards.many .card { height: 48px }
@@ -135,7 +140,7 @@ input[type=range] { width: 100%; min-width: 0; height: 34px; margin: 0; accent-c
       <div class="game-meta">
         <p class="subtitle">Special delivery, by any means necessary.</p>
         <!-- Increment this build number for each commit that changes this file. -->
-        <span class="build">Build 6</span>
+        <span class="build">Build 7</span>
       </div>
     </div>
     <nav class="level-nav" aria-label="Choose level">
@@ -167,8 +172,11 @@ input[type=range] { width: 100%; min-width: 0; height: 34px; margin: 0; accent-c
 </main>
 <dialog id="share-dialog" aria-labelledby="share-title">
   <h2 id="share-title">Share level</h2>
+  <div class="share-format" role="group" aria-label="Share format">
+    <button id="share-compact" aria-pressed="true">Compact link</button><button id="share-words" aria-pressed="false">Word code</button>
+  </div>
   <output id="share-url"></output>
-  <div class="share-actions"><span id="share-feedback" role="status"></span><button id="copy-share">Copy link</button><button id="close-share">Close</button></div>
+  <div class="share-actions"><span id="share-feedback" role="status"></span><button id="copy-code">Copy code</button><button id="copy-share">Copy link</button><button id="close-share">Close</button></div>
 </dialog>
 <script>
 'use strict';
@@ -299,7 +307,8 @@ function step(round, level) {
     if (round.still >= 35 || round.tick >= MAX_TICKS) round.result = 'missed';
   }
 }
-// 3. Sharing format. Version 1 uses MSB-first fields, with a CRC-16 at the end.
+// 3. Sharing format. MSB-first fields. Version 1 has a CRC-16 trailer;
+// version 2 has a CRC-32 trailer that gives the whole packet the ulfben residue.
 // Header: format version (4 bits), packet kind (2), reserved (2), physics version
 // (varuint). Coordinate widths come from the level's dimensions, not fixed limits.
 // Level: dimensions, bomb/rectangle counts, optional-field flags, max fuse and
@@ -308,7 +317,9 @@ function step(round, level) {
 // A slot has one placed bit, followed by its coordinates/fuse or an optional
 // override for an unused slot's default fuse. Zero-pad the final byte before CRC.
 // The binary codec is independent of its textual representation.
-const FORMAT_VERSION = 1, PHYSICS_VERSION = 1;
+const FORMAT_VERSION = 2, PHYSICS_VERSION = 1;
+const CRC32_POLYNOMIAL = 0x04c11db7;
+const CRC32_RESIDUE = parseInt('ulfben', 36); // 0x6e44547f
 const PACKET = {level: 0, builtinSolution: 1, customSolution: 2};
 const MAX_DIMENSION = 32767; // Keeps squared fixed-point distances exactly representable.
 const MAX_BOMBS = 255, MAX_RECTANGLES = 4096, MAX_TEXT_BYTES = 4096;
@@ -509,13 +520,41 @@ function crc16(bytes) {
   }
   return crc;
 }
-function encodePacket(kind, body) {
+function crc32(bytes) {
+  // CRC-32/MPEG-2: non-reflected, initial value 0xffffffff, no final XOR.
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc = (crc ^ (byte << 24)) >>> 0;
+    for (let i = 0; i < 8; i++) crc = ((crc << 1) ^ (crc >>> 31 ? CRC32_POLYNOMIAL : 0)) >>> 0;
+  }
+  return crc;
+}
+function crc32SuffixMask(residue) {
+  // Appending the usual CRC yields residue zero. Reverse 32 zero-bit
+  // advances to find the constant XOR that changes it to our chosen residue.
+  let value = residue >>> 0;
+  for (let i = 0; i < 32; i++) {
+    const high = value & 1;
+    value = (((value ^ (high ? CRC32_POLYNOMIAL : 0)) >>> 1) | (high << 31)) >>> 0;
+  }
+  return value;
+}
+const CRC32_SUFFIX_MASK = crc32SuffixMask(CRC32_RESIDUE);
+function checksumLength(version) {
+  requireShare(version === 1 || version === 2, `Unsupported share format version ${version}`);
+  return version === 1 ? 2 : 4;
+}
+function encodePacket(kind, body, version = FORMAT_VERSION) {
+  const trailer = checksumLength(version);
   const w = new BitWriter();
-  w.write(FORMAT_VERSION, 4); w.write(kind, 2); w.write(0, 2); w.varuint(PHYSICS_VERSION);
+  w.write(version, 4); w.write(kind, 2); w.write(0, 2); w.varuint(PHYSICS_VERSION);
   body(w);
-  const payload = w.finish(), checksum = crc16(payload);
-  const bytes = new Uint8Array(payload.length + 2);
-  bytes.set(payload); bytes.set([checksum >>> 8, checksum & 255], payload.length);
+  const payload = w.finish();
+  const bytes = new Uint8Array(payload.length + trailer);
+  bytes.set(payload);
+  const view = new DataView(bytes.buffer);
+  if (version === 1) view.setUint16(payload.length, crc16(payload));
+  else view.setUint32(payload.length, (crc32(payload) ^ CRC32_SUFFIX_MASK) >>> 0);
   return bytes;
 }
 function winningTick(layout, plan) {
@@ -524,10 +563,10 @@ function winningTick(layout, plan) {
   requireShare(simulated.result === 'won', 'This bomb plan does not deliver the snail');
   return simulated.tick;
 }
-function encodeLevel(layout) {
-  return encodePacket(PACKET.level, w => writeLevel(w, layout));
+function encodeLevel(layout, version = FORMAT_VERSION) {
+  return encodePacket(PACKET.level, w => writeLevel(w, layout), version);
 }
-function encodeSolution(layout, plan, reference = undefined) {
+function encodeSolution(layout, plan, reference = undefined, version = FORMAT_VERSION) {
   validateLevel(layout); validatePlan(layout, plan); winningTick(layout, plan);
   let builtin = BUILTIN_LEVELS.find(entry => entry.level === layout);
   if (reference !== undefined) {
@@ -540,15 +579,18 @@ function encodeSolution(layout, plan, reference = undefined) {
     if (builtin) { w.varuint(builtin.id); w.varuint(builtin.revision); }
     else writeLevel(w, layout);
     writePlan(w, layout, plan);
-  });
+  }, version);
 }
 function decodePacket(bytes) {
   requireShare(bytes instanceof Uint8Array && bytes.length >= 4 && bytes.length <= MAX_PACKET_BYTES, 'Invalid share packet size');
-  const payload = bytes.subarray(0, -2);
-  requireShare(crc16(payload) === (bytes[bytes.length - 2] << 8 | bytes[bytes.length - 1]), 'Share code checksum mismatch');
+  const formatVersion = bytes[0] >>> 4, trailer = checksumLength(formatVersion);
+  requireShare(bytes.length >= 2 + trailer, 'Truncated share packet');
+  const payload = bytes.subarray(0, -trailer);
+  const validChecksum = formatVersion === 1 ? crc16(bytes) === 0 : crc32(bytes) === CRC32_RESIDUE;
+  requireShare(validChecksum, 'Share code checksum mismatch');
   const r = new BitReader(payload);
-  const formatVersion = r.read(4), kind = r.read(2), reserved = r.read(2);
-  requireShare(formatVersion === FORMAT_VERSION, `Unsupported share format version ${formatVersion}`);
+  r.read(4);
+  const kind = r.read(2), reserved = r.read(2);
   requireShare(reserved === 0 && kind !== 3, 'Unsupported share packet kind');
   const physicsVersion = r.varuint(255);
   requireShare(physicsVersion === PHYSICS_VERSION, `Unsupported physics version ${physicsVersion}`);
@@ -576,30 +618,239 @@ function shareBytes(text) {
   requireShare(shareText(bytes) === text, 'Noncanonical share code');
   return bytes;
 }
-const levelCode = layout => shareText(encodeLevel(layout));
-const solutionCode = (layout, plan, reference) => shareText(encodeSolution(layout, plan, reference));
-function encodeShare(packet) {
-  requireShare(packet.formatVersion === FORMAT_VERSION && packet.physicsVersion === PHYSICS_VERSION, 'Unsupported packet version');
-  if (packet.kind === 'level') return levelCode(packet.level);
+/*
+  BIP-0039 English word list, fixed in its original order.
+  https://github.com/bitcoin/bips/blob/master/bip-0039/english.txt
+  Copyright (c) BIP-0039 authors Marek Palatinus, Pavol Rusnak,
+  Aaron Voisine and Sean Bowe. Licensed under the MIT License.
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in
+  all copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+  THE SOFTWARE.
+*/
+const SHARE_WORDS = Object.freeze(`
+abandon ability able about above absent absorb abstract absurd abuse access accident account accuse achieve acid
+acoustic acquire across act action actor actress actual adapt add addict address adjust admit adult advance
+advice aerobic affair afford afraid again age agent agree ahead aim air airport aisle alarm album
+alcohol alert alien all alley allow almost alone alpha already also alter always amateur amazing among
+amount amused analyst anchor ancient anger angle angry animal ankle announce annual another answer antenna antique
+anxiety any apart apology appear apple approve april arch arctic area arena argue arm armed armor
+army around arrange arrest arrive arrow art artefact artist artwork ask aspect assault asset assist assume
+asthma athlete atom attack attend attitude attract auction audit august aunt author auto autumn average avocado
+avoid awake aware away awesome awful awkward axis baby bachelor bacon badge bag balance balcony ball
+bamboo banana banner bar barely bargain barrel base basic basket battle beach bean beauty because become
+beef before begin behave behind believe below belt bench benefit best betray better between beyond bicycle
+bid bike bind biology bird birth bitter black blade blame blanket blast bleak bless blind blood
+blossom blouse blue blur blush board boat body boil bomb bone bonus book boost border boring
+borrow boss bottom bounce box boy bracket brain brand brass brave bread breeze brick bridge brief
+bright bring brisk broccoli broken bronze broom brother brown brush bubble buddy budget buffalo build bulb
+bulk bullet bundle bunker burden burger burst bus business busy butter buyer buzz cabbage cabin cable
+cactus cage cake call calm camera camp can canal cancel candy cannon canoe canvas canyon capable
+capital captain car carbon card cargo carpet carry cart case cash casino castle casual cat catalog
+catch category cattle caught cause caution cave ceiling celery cement census century cereal certain chair chalk
+champion change chaos chapter charge chase chat cheap check cheese chef cherry chest chicken chief child
+chimney choice choose chronic chuckle chunk churn cigar cinnamon circle citizen city civil claim clap clarify
+claw clay clean clerk clever click client cliff climb clinic clip clock clog close cloth cloud
+clown club clump cluster clutch coach coast coconut code coffee coil coin collect color column combine
+come comfort comic common company concert conduct confirm congress connect consider control convince cook cool copper
+copy coral core corn correct cost cotton couch country couple course cousin cover coyote crack cradle
+craft cram crane crash crater crawl crazy cream credit creek crew cricket crime crisp critic crop
+cross crouch crowd crucial cruel cruise crumble crunch crush cry crystal cube culture cup cupboard curious
+current curtain curve cushion custom cute cycle dad damage damp dance danger daring dash daughter dawn
+day deal debate debris decade december decide decline decorate decrease deer defense define defy degree delay
+deliver demand demise denial dentist deny depart depend deposit depth deputy derive describe desert design desk
+despair destroy detail detect develop device devote diagram dial diamond diary dice diesel diet differ digital
+dignity dilemma dinner dinosaur direct dirt disagree discover disease dish dismiss disorder display distance divert divide
+divorce dizzy doctor document dog doll dolphin domain donate donkey donor door dose double dove draft
+dragon drama drastic draw dream dress drift drill drink drip drive drop drum dry duck dumb
+dune during dust dutch duty dwarf dynamic eager eagle early earn earth easily east easy echo
+ecology economy edge edit educate effort egg eight either elbow elder electric elegant element elephant elevator
+elite else embark embody embrace emerge emotion employ empower empty enable enact end endless endorse enemy
+energy enforce engage engine enhance enjoy enlist enough enrich enroll ensure enter entire entry envelope episode
+equal equip era erase erode erosion error erupt escape essay essence estate eternal ethics evidence evil
+evoke evolve exact example excess exchange excite exclude excuse execute exercise exhaust exhibit exile exist exit
+exotic expand expect expire explain expose express extend extra eye eyebrow fabric face faculty fade faint
+faith fall false fame family famous fan fancy fantasy farm fashion fat fatal father fatigue fault
+favorite feature february federal fee feed feel female fence festival fetch fever few fiber fiction field
+figure file film filter final find fine finger finish fire firm first fiscal fish fit fitness
+fix flag flame flash flat flavor flee flight flip float flock floor flower fluid flush fly
+foam focus fog foil fold follow food foot force forest forget fork fortune forum forward fossil
+foster found fox fragile frame frequent fresh friend fringe frog front frost frown frozen fruit fuel
+fun funny furnace fury future gadget gain galaxy gallery game gap garage garbage garden garlic garment
+gas gasp gate gather gauge gaze general genius genre gentle genuine gesture ghost giant gift giggle
+ginger giraffe girl give glad glance glare glass glide glimpse globe gloom glory glove glow glue
+goat goddess gold good goose gorilla gospel gossip govern gown grab grace grain grant grape grass
+gravity great green grid grief grit grocery group grow grunt guard guess guide guilt guitar gun
+gym habit hair half hammer hamster hand happy harbor hard harsh harvest hat have hawk hazard
+head health heart heavy hedgehog height hello helmet help hen hero hidden high hill hint hip
+hire history hobby hockey hold hole holiday hollow home honey hood hope horn horror horse hospital
+host hotel hour hover hub huge human humble humor hundred hungry hunt hurdle hurry hurt husband
+hybrid ice icon idea identify idle ignore ill illegal illness image imitate immense immune impact impose
+improve impulse inch include income increase index indicate indoor industry infant inflict inform inhale inherit initial
+inject injury inmate inner innocent input inquiry insane insect inside inspire install intact interest into invest
+invite involve iron island isolate issue item ivory jacket jaguar jar jazz jealous jeans jelly jewel
+job join joke journey joy judge juice jump jungle junior junk just kangaroo keen keep ketchup
+key kick kid kidney kind kingdom kiss kit kitchen kite kitten kiwi knee knife knock know
+lab label labor ladder lady lake lamp language laptop large later latin laugh laundry lava law
+lawn lawsuit layer lazy leader leaf learn leave lecture left leg legal legend leisure lemon lend
+length lens leopard lesson letter level liar liberty library license life lift light like limb limit
+link lion liquid list little live lizard load loan lobster local lock logic lonely long loop
+lottery loud lounge love loyal lucky luggage lumber lunar lunch luxury lyrics machine mad magic magnet
+maid mail main major make mammal man manage mandate mango mansion manual maple marble march margin
+marine market marriage mask mass master match material math matrix matter maximum maze meadow mean measure
+meat mechanic medal media melody melt member memory mention menu mercy merge merit merry mesh message
+metal method middle midnight milk million mimic mind minimum minor minute miracle mirror misery miss mistake
+mix mixed mixture mobile model modify mom moment monitor monkey monster month moon moral more morning
+mosquito mother motion motor mountain mouse move movie much muffin mule multiply muscle museum mushroom music
+must mutual myself mystery myth naive name napkin narrow nasty nation nature near neck need negative
+neglect neither nephew nerve nest net network neutral never news next nice night noble noise nominee
+noodle normal north nose notable note nothing notice novel now nuclear number nurse nut oak obey
+object oblige obscure observe obtain obvious occur ocean october odor off offer office often oil okay
+old olive olympic omit once one onion online only open opera opinion oppose option orange orbit
+orchard order ordinary organ orient original orphan ostrich other outdoor outer output outside oval oven over
+own owner oxygen oyster ozone pact paddle page pair palace palm panda panel panic panther paper
+parade parent park parrot party pass patch path patient patrol pattern pause pave payment peace peanut
+pear peasant pelican pen penalty pencil people pepper perfect permit person pet phone photo phrase physical
+piano picnic picture piece pig pigeon pill pilot pink pioneer pipe pistol pitch pizza place planet
+plastic plate play please pledge pluck plug plunge poem poet point polar pole police pond pony
+pool popular portion position possible post potato pottery poverty powder power practice praise predict prefer prepare
+present pretty prevent price pride primary print priority prison private prize problem process produce profit program
+project promote proof property prosper protect proud provide public pudding pull pulp pulse pumpkin punch pupil
+puppy purchase purity purpose purse push put puzzle pyramid quality quantum quarter question quick quit quiz
+quote rabbit raccoon race rack radar radio rail rain raise rally ramp ranch random range rapid
+rare rate rather raven raw razor ready real reason rebel rebuild recall receive recipe record recycle
+reduce reflect reform refuse region regret regular reject relax release relief rely remain remember remind remove
+render renew rent reopen repair repeat replace report require rescue resemble resist resource response result retire
+retreat return reunion reveal review reward rhythm rib ribbon rice rich ride ridge rifle right rigid
+ring riot ripple risk ritual rival river road roast robot robust rocket romance roof rookie room
+rose rotate rough round route royal rubber rude rug rule run runway rural sad saddle sadness
+safe sail salad salmon salon salt salute same sample sand satisfy satoshi sauce sausage save say
+scale scan scare scatter scene scheme school science scissors scorpion scout scrap screen script scrub sea
+search season seat second secret section security seed seek segment select sell seminar senior sense sentence
+series service session settle setup seven shadow shaft shallow share shed shell sheriff shield shift shine
+ship shiver shock shoe shoot shop short shoulder shove shrimp shrug shuffle shy sibling sick side
+siege sight sign silent silk silly silver similar simple since sing siren sister situate six size
+skate sketch ski skill skin skirt skull slab slam sleep slender slice slide slight slim slogan
+slot slow slush small smart smile smoke smooth snack snake snap sniff snow soap soccer social
+sock soda soft solar soldier solid solution solve someone song soon sorry sort soul sound soup
+source south space spare spatial spawn speak special speed spell spend sphere spice spider spike spin
+spirit split spoil sponsor spoon sport spot spray spread spring spy square squeeze squirrel stable stadium
+staff stage stairs stamp stand start state stay steak steel stem step stereo stick still sting
+stock stomach stone stool story stove strategy street strike strong struggle student stuff stumble style subject
+submit subway success such sudden suffer sugar suggest suit summer sun sunny sunset super supply supreme
+sure surface surge surprise surround survey suspect sustain swallow swamp swap swarm swear sweet swift swim
+swing switch sword symbol symptom syrup system table tackle tag tail talent talk tank tape target
+task taste tattoo taxi teach team tell ten tenant tennis tent term test text thank that
+theme then theory there they thing this thought three thrive throw thumb thunder ticket tide tiger
+tilt timber time tiny tip tired tissue title toast tobacco today toddler toe together toilet token
+tomato tomorrow tone tongue tonight tool tooth top topic topple torch tornado tortoise toss total tourist
+toward tower town toy track trade traffic tragic train transfer trap trash travel tray treat tree
+trend trial tribe trick trigger trim trip trophy trouble truck true truly trumpet trust truth try
+tube tuition tumble tuna tunnel turkey turn turtle twelve twenty twice twin twist two type typical
+ugly umbrella unable unaware uncle uncover under undo unfair unfold unhappy uniform unique unit universe unknown
+unlock until unusual unveil update upgrade uphold upon upper upset urban urge usage use used useful
+useless usual utility vacant vacuum vague valid valley valve van vanish vapor various vast vault vehicle
+velvet vendor venture venue verb verify version very vessel veteran viable vibrant vicious victory video view
+village vintage violin virtual virus visa visit visual vital vivid vocal voice void volcano volume vote
+voyage wage wagon wait walk wall walnut want warfare warm warrior wash wasp waste water wave
+way wealth weapon wear weasel weather web wedding weekend weird welcome west wet whale what wheat
+wheel when where whip whisper wide width wife wild will win window wine wing wink winner
+winter wire wisdom wise wish witness wolf woman wonder wood wool word work world worry worth
+wrap wreck wrestle wrist write wrong yard year yellow you young youth zebra zero zone zoo
+`.trim().split(/\s+/));
+const WORD_INDEX = new Map(SHARE_WORDS.map((word, index) => [word, index]));
+const WORD_BITS = 11;
+const MAX_WORDS = Math.ceil((MAX_PACKET_BYTES * 8 + 1) / WORD_BITS);
+
+function wordText(bytes) {
+  const reader = new BitReader(bytes), words = [];
+  while (reader.offset + WORD_BITS <= bytes.length * 8) words.push(SHARE_WORDS[reader.read(WORD_BITS)]);
+  // The final 1 bit and zero padding recover the exact byte length,
+  // including when the data ends in zeros or exactly on a word boundary.
+  const remaining = bytes.length * 8 - reader.offset;
+  const last = ((reader.read(remaining) << 1) | 1) << (WORD_BITS - remaining - 1);
+  words.push(SHARE_WORDS[last]);
+  return words.join('-');
+}
+function splitWordCode(text) { return text.trim().toLowerCase().split(/[-\s]+/); }
+function wordBytes(text) {
+  requireShare(typeof text === 'string' && text.length <= MAX_WORDS * 10, 'Invalid word code');
+  const words = splitWordCode(text);
+  requireShare(words.length <= MAX_WORDS, 'Word code exceeds format limit');
+  const writer = new BitWriter();
+  let last = 0;
+  for (const word of words) {
+    last = WORD_INDEX.get(word);
+    requireShare(last !== undefined, `Unknown share word: ${word}`);
+    writer.write(last, WORD_BITS);
+  }
+  requireShare(last !== 0, 'Missing word-code terminator');
+  let padding = 0;
+  while ((last & 1) === 0) { padding++; last >>>= 1; }
+  const dataBits = writer.offset - padding - 1;
+  requireShare(dataBits % 8 === 0 && dataBits / 8 <= MAX_PACKET_BYTES, 'Invalid word-code padding');
+  return writer.finish().subarray(0, dataBits / 8);
+}
+function encodeText(bytes, encoding = 'compact') {
+  if (encoding === 'compact') return shareText(bytes);
+  requireShare(encoding === 'words', 'Unsupported text encoding');
+  return 'w:' + wordText(bytes);
+}
+const levelCode = (layout, encoding = 'compact', version = FORMAT_VERSION) => encodeText(encodeLevel(layout, version), encoding);
+const solutionCode = (layout, plan, reference, encoding = 'compact', version = FORMAT_VERSION) => encodeText(encodeSolution(layout, plan, reference, version), encoding);
+function encodeShare(packet, encoding = 'compact') {
+  checksumLength(packet.formatVersion);
+  requireShare(packet.physicsVersion === PHYSICS_VERSION, 'Unsupported physics version');
+  if (packet.kind === 'level') return levelCode(packet.level, encoding, packet.formatVersion);
   requireShare(packet.kind === 'solution', 'Unsupported packet kind');
-  return solutionCode(packet.level, packet.bombs, packet.reference);
+  return solutionCode(packet.level, packet.bombs, packet.reference, encoding, packet.formatVersion);
+}
+function hasShareParams(params) { return params.has('s') || params.has('w'); }
+function decodeShareParams(params) {
+  const compact = params.get('s'), words = params.get('w');
+  requireShare((compact !== null) !== (words !== null), 'Expected one share code');
+  return decodePacket(words !== null ? wordBytes(words) : shareBytes(compact));
 }
 // Accept the plain code, query/fragment parameters, or a full copied URL.
 // No DOM or current location is needed to decode a string.
 function decodeShare(input) {
   requireShare(typeof input === 'string', 'Expected a share code or URL');
   const text = input.trim();
-  let token = text;
+  if (/^w:/i.test(text)) return decodePacket(wordBytes(text.slice(2)));
   if (text.startsWith('#') || text.startsWith('?')) {
-    token = new URLSearchParams(text.slice(1)).get('s');
-  } else if (!/^[A-Za-z0-9_-]+$/.test(text)) {
-    let url;
-    try { url = new URL(text); }
-    catch { throw new Error('Invalid share code or URL'); }
-    token = new URLSearchParams(url.hash.slice(1)).get('s') ?? url.searchParams.get('s');
+    return decodeShareParams(new URLSearchParams(text.slice(1)));
   }
-  requireShare(token, 'No share code found');
-  return decodePacket(shareBytes(token));
+  // Explicit word prefixes/parameters are unambiguous. For a pasted bare
+  // phrase, prefer a valid compact packet and then try the vocabulary.
+  if (/^[A-Za-z0-9_-]+$/.test(text)) {
+    try { return decodePacket(shareBytes(text)); }
+    catch (error) {
+      if (text.includes('-') && splitWordCode(text).every(word => WORD_INDEX.has(word))) return decodePacket(wordBytes(text));
+      throw error;
+    }
+  }
+  if (/^[a-z\s-]+$/i.test(text) && splitWordCode(text).every(word => WORD_INDEX.has(word))) {
+    return decodePacket(wordBytes(text));
+  }
+  let url;
+  try { url = new URL(text); }
+  catch { throw new Error('Invalid share code or URL'); }
+  const fragment = new URLSearchParams(url.hash.slice(1));
+  return decodeShareParams(hasShareParams(fragment) ? fragment : url.searchParams);
 }
 
 // 4. Planning state. Bomb positions are stored as whole world units.
@@ -742,8 +993,8 @@ $('run').addEventListener('click', () => {
 
 function makeShareLink(code) {
   const url = new URL(location.href);
-  url.searchParams.delete('s');
-  url.hash = new URLSearchParams({s: code}).toString();
+  url.searchParams.delete('s'); url.searchParams.delete('w');
+  url.hash = new URLSearchParams(code.startsWith('w:') ? {w: code.slice(2)} : {s: code}).toString();
   return url.href;
 }
 function openShare(input) {
@@ -760,46 +1011,61 @@ function openShare(input) {
   return packet;
 }
 function openShareFromLocation() {
-  const token = new URLSearchParams(location.hash.slice(1)).get('s') ?? new URLSearchParams(location.search).get('s');
-  if (token === null) return;
-  try { openShare(token); }
+  const fragment = new URLSearchParams(location.hash.slice(1));
+  if (!hasShareParams(fragment) && !hasShareParams(new URLSearchParams(location.search))) return;
+  try { openShare(location.href); }
   catch (error) { $('status').textContent = `Cannot open share: ${error.message}`; }
+}
+let sharingPacket, sharingEncoding = 'compact';
+function updateShareDialog() {
+  const words = sharingEncoding === 'words';
+  const code = encodeText(sharingPacket, sharingEncoding);
+  $('share-compact').setAttribute('aria-pressed', String(!words));
+  $('share-words').setAttribute('aria-pressed', String(words));
+  $('share-url').classList.toggle('word-code', words);
+  $('share-url').textContent = words ? code.slice(2).replaceAll('-', ' ') : makeShareLink(code);
+  $('share-feedback').textContent = '';
 }
 $('share').addEventListener('click', () => {
   try {
     const won = mode === 'result' && round.result === 'won';
-    const code = won ? solutionCode(level, bombs) : levelCode(level);
+    sharingPacket = won ? encodeSolution(level, bombs) : encodeLevel(level);
     $('share-title').textContent = won ? 'Share solution' : 'Share level';
-    $('share-url').textContent = makeShareLink(code);
-    $('share-feedback').textContent = '';
+    updateShareDialog();
     $('share-dialog').showModal();
   } catch (error) {
     $('status').textContent = `Cannot share: ${error.message}`;
   }
 });
-$('copy-share').addEventListener('click', async () => {
+$('share-compact').addEventListener('click', () => { sharingEncoding = 'compact'; updateShareDialog(); });
+$('share-words').addEventListener('click', () => { sharingEncoding = 'words'; updateShareDialog(); });
+async function copyShare(asLink) {
+  const code = encodeText(sharingPacket, sharingEncoding);
+  const text = asLink ? makeShareLink(code) : sharingEncoding === 'words' ? code.slice(2).replaceAll('-', ' ') : code;
   try {
-    await navigator.clipboard.writeText($('share-url').textContent);
+    await navigator.clipboard.writeText(text);
     $('share-feedback').textContent = 'Copied!';
   } catch {
-    $('share-feedback').textContent = 'Select the link to copy it.';
+    $('share-feedback').textContent = 'Select the displayed text to copy it.';
   }
-});
+}
+$('copy-share').addEventListener('click', () => copyShare(true));
+$('copy-code').addEventListener('click', () => copyShare(false));
 $('close-share').addEventListener('click', () => $('share-dialog').close());
 
 // The same string APIs can be called from a future editor, paste field or scanner.
 window.snailMail = Object.freeze({
-  encodeLevel: (layout = level) => levelCode(layout),
-  encodeSolution: (layout = level, plan = bombs, reference) => solutionCode(layout, plan, reference),
+  encodeLevel: (layout = level, encoding = 'compact') => levelCode(layout, encoding),
+  encodeSolution: (layout = level, plan = bombs, reference, encoding = 'compact') => solutionCode(layout, plan, reference, encoding),
   encode: encodeShare,
   decode: decodeShare,
-  binary: Object.freeze({encodeLevel, encodeSolution, decodePacket}),
+  binary: Object.freeze({encodeLevel, encodeSolution, decodePacket, crc32}),
   open: openShare,
   level: () => structuredClone(level),
   bombs: () => structuredClone(bombs),
   createPlan: layout => { validateLevel(layout); return initialPlan(layout); },
-  levelLink: (layout = level) => makeShareLink(levelCode(layout)),
-  solutionLink: (layout = level, plan = bombs) => makeShareLink(solutionCode(layout, plan))
+  levelLink: (layout = level, encoding = 'compact') => makeShareLink(levelCode(layout, encoding)),
+  solutionLink: (layout = level, plan = bombs, encoding = 'compact') => makeShareLink(solutionCode(layout, plan, undefined, encoding))
 });
 
 // 5. Camera and pointer input. Pointer capture keeps a drag active outside the tray.
