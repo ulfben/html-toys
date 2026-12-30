@@ -194,7 +194,7 @@ dialog h2 { margin: 0 0 10px; font-size: 1.25rem }
       <div class="game-meta">
         <h1>Snail Mail</h1>
         <!-- Increment this build number for each commit that changes this file. -->
-        <span class="build">Build <span id="build-number">11</span></span>
+        <span class="build">Build <span id="build-number">12</span></span>
       </div>
       <div class="stage-tools" aria-label="Game tools">
         <button id="share" aria-label="Share setup" title="Share current setup"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.6 10.5 15.4 6.5 M8.6 13.5 15.4 17.5"/><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/></svg></button>
@@ -993,6 +993,7 @@ function loadLevel(index, plan = null) {
   level = sessionLevels[levelIndex];
   bombs = plan ? structuredClone(plan) : initialPlan(level);
   tutorialEngaged = false; tutorialStart = performance.now();
+  resetAntennae();
   selected = 0; trayPage = 0; armed = !bombs.some(b => b.x !== null); previousTrace = []; mode = 'plan'; round = makeRound(level, bombs); resultStart = null;
   $('level-number').textContent = levelIndex >= LEVELS.length ? 'Custom' : `${levelIndex + 1} / ${sessionLevels.length}`;
   $('level-title').textContent = level.name;
@@ -1065,11 +1066,13 @@ function updateControls() {
 function setFuse(value) { bombs[selected].fuse = clamp(Math.round(value), 10, maxFuse()); updateControls(); }
 function returnToPlanning() {
   cancelGesture();
+  if (mode === 'run') stepAntennae(0, 0, brakingKick(round.snail.vx, 0), brakingKick(round.snail.vy, 0));
   previousTrace = round.trace.slice(); round = makeRound(level, bombs);
   mode = 'plan'; armed = false; resultStart = null; recenter(true); updateControls();
 }
 function startRound() {
   cancelGesture();
+  resetAntennae();
   round = makeRound(level, bombs); mode = 'run'; resultStart = null; accumulation = 0; lastFrame = performance.now(); recenter(true);
   updateControls();
 }
@@ -1241,14 +1244,17 @@ function recenter(snap = false) {
   camera.tx = target.x; camera.ty = target.y;
   if (snap || reducedMotion) { camera.x = target.x; camera.y = target.y; limitCamera(); }
 }
+function springVelocity(position, velocity, target, stiffness, damping, dt) {
+  return velocity + ((target - position) * stiffness - velocity * damping) * dt;
+}
 function animateCamera(elapsed) {
   if (camera.x === camera.tx && camera.y === camera.ty && !camera.vx && !camera.vy) return;
   cameraCarry += elapsed;
   // A fixed-step, lightly underdamped spring used only for the viewport.
   while (cameraCarry >= TICK_MS) {
     const dt = TICK_MS / 1000;
-    camera.vx += ((camera.tx - camera.x) * 240 - camera.vx * 21) * dt;
-    camera.vy += ((camera.ty - camera.y) * 240 - camera.vy * 21) * dt;
+    camera.vx = springVelocity(camera.x, camera.vx, camera.tx, 240, 21, dt);
+    camera.vy = springVelocity(camera.y, camera.vy, camera.ty, 240, 21, dt);
     let x = camera.x + camera.vx * dt, y = camera.y + camera.vy * dt;
     if (follow && mode === 'run') {
       const s = round.snail, w = camera.w / camera.scale, h = camera.h / camera.scale;
@@ -1507,14 +1513,74 @@ function drawMotionStreaks(s, motion, activity) {
   }
   ctx.restore();
 }
+// Each eye stalk springs toward a bend opposite the airflow. The offsets
+// and velocities are in world axes, so a rebound can flip the snail
+// without reversing the inertia of its antennae.
+const antennae = [
+  {rootX: 14, tipX: 10, stiffness: 230, damping: 11, restDamping: 3.5, drag: 26, rebound: .075, phase: 0, x: 0, y: 0, vx: 0, vy: 0},
+  {rootX: 20, tipX: 23, stiffness: 170, damping: 8, restDamping: 2.8, drag: 31, rebound: .09, phase: 1.4, x: 0, y: 0, vx: 0, vy: 0}
+];
+const ANTENNA_BEND_LIMIT = 34;
+let antennaCarry = 0, antennaIdleTime = 0;
+function resetAntennae() {
+  for (const a of antennae) Object.assign(a, {x: 0, y: 0, vx: 0, vy: 0});
+  antennaCarry = 0; antennaIdleTime = 0;
+}
+function antennaeMoving() { return antennae.some(a => a.x || a.y || a.vx || a.vy); }
+function brakingKick(before, after) {
+  const direction = Math.sign(before);
+  // Only abrupt loss or reversal of velocity produces a snap.
+  return direction * clamp(direction * (before - after) - 1400, 0, MAX_SPEED);
+}
+function stepAntennae(vx = 0, vy = 0, brakeX = 0, brakeY = 0, idleTime = null) {
+  if (reducedMotion) return;
+  const dt = TICK_MS / 1000;
+  // Wind load grows with speed, with a cap to keep the bend readable.
+  const scale = 1 / Math.max(BLAST_SPEED, Math.hypot(vx, vy));
+  for (const a of antennae) {
+    const damping = vx || vy ? a.damping : a.restDamping;
+    const swayX = idleTime === null ? 0 : 2.4 * Math.sin(idleTime * 2.5 + a.phase);
+    const swayY = idleTime === null ? 0 : .9 * Math.sin(idleTime * 3.2 + a.phase);
+    a.vx = springVelocity(a.x, a.vx + brakeX * a.rebound, -vx * scale * a.drag + swayX, a.stiffness, damping, dt);
+    a.vy = springVelocity(a.y, a.vy + brakeY * a.rebound, -vy * scale * a.drag + swayY, a.stiffness, damping, dt);
+    a.x += a.vx * dt; a.y += a.vy * dt;
+    // Limit the bend during particularly violent collisions.
+    const length = Math.hypot(a.x, a.y);
+    if (length > ANTENNA_BEND_LIMIT) {
+      a.x *= ANTENNA_BEND_LIMIT / length; a.y *= ANTENNA_BEND_LIMIT / length;
+      const outward = Math.max(0, (a.vx * a.x + a.vy * a.y) / (ANTENNA_BEND_LIMIT ** 2));
+      a.vx -= outward * a.x; a.vy -= outward * a.y;
+    }
+    if (idleTime === null && !vx && !vy && Math.hypot(a.x, a.y) < .05 && Math.hypot(a.vx, a.vy) < .6) Object.assign(a, {x: 0, y: 0, vx: 0, vy: 0});
+  }
+}
+function animateIdleAntennae(elapsed, planning) {
+  if (reducedMotion || (!planning && !antennaeMoving())) return;
+  antennaCarry += elapsed;
+  while (antennaCarry >= TICK_MS) {
+    if (planning) antennaIdleTime += TICK_MS / 1000;
+    stepAntennae(0, 0, 0, 0, planning ? antennaIdleTime : null);
+    antennaCarry -= TICK_MS;
+    change();
+  }
+}
+function drawAntennae(facing) {
+  ctx.save(); ctx.strokeStyle = COLORS.ink; ctx.lineWidth = 2; ctx.lineCap = 'round';
+  for (const a of antennae) {
+    const dx = a.x * facing, dy = Math.min(17, a.y);
+    const x = a.tipX + dx, y = -24 + dy;
+    ctx.beginPath(); ctx.moveTo(a.rootX, -3);
+    ctx.bezierCurveTo(a.rootX + dx * .05, -13, a.tipX + dx * .45, -23 + dy * .6, x, y); ctx.stroke();
+    circle(ctx, x, y, 3.2, COLORS.ink);
+  }
+  ctx.restore();
+}
 function drawSnail(s, motion, activity) {
   ctx.save(); ctx.translate(s.x / UNIT, s.y / UNIT);
   if (!reducedMotion && activity > 0) deformSnail(s, motion, activity);
   ctx.scale(s.facing, 1);
   ctx.fillStyle = COLORS.snail; ctx.strokeStyle = COLORS.ink; ctx.lineWidth = 1.5;
   ctx.beginPath(); ctx.moveTo(-20, 12); ctx.quadraticCurveTo(-13, 2, 4, 4); ctx.quadraticCurveTo(10, -5, 16, -5); ctx.quadraticCurveTo(26, -4, 21, 8); ctx.quadraticCurveTo(14, 14, -20, 14); ctx.closePath(); ctx.fill(); ctx.stroke();
-  line(ctx, 14, -3, 10, -15, COLORS.ink, 1.5); line(ctx, 20, -3, 23, -15, COLORS.ink, 1.5);
-  circle(ctx, 10, -15, 2.7, COLORS.ink); circle(ctx, 23, -15, 2.7, COLORS.ink);
   circle(ctx, -5, -2, 15, COLORS.shell, COLORS.ink);
   ctx.beginPath(); ctx.strokeStyle = COLORS.shellLine; ctx.lineWidth = 2;
   for (let i = 0; i <= 45; i++) {
@@ -1522,7 +1588,7 @@ function drawSnail(s, motion, activity) {
     const x = -5 + Math.cos(a) * r, y = -2 + Math.sin(a) * r;
     if (!i) ctx.moveTo(x,y); else ctx.lineTo(x,y);
   }
-  ctx.stroke(); ctx.restore();
+  ctx.stroke(); drawAntennae(s.facing); ctx.restore();
 }
 function drawFuse(b, remaining, lit) {
   // A fixed length per tick makes the remaining cord visibly burn down.
@@ -1755,15 +1821,24 @@ function frame(now) {
   const elapsed = Math.min(120, Math.max(0, now - lastFrame));
   if (mode === 'run') {
     accumulation += elapsed;
-    while (accumulation >= TICK_MS && !round.result) { step(round, level); accumulation -= TICK_MS; }
+    while (accumulation >= TICK_MS && !round.result) {
+      const {vx, vy} = round.snail;
+      step(round, level);
+      const nextVX = round.result ? 0 : round.snail.vx, nextVY = round.result ? 0 : round.snail.vy;
+      stepAntennae(nextVX, nextVY, brakingKick(vx, nextVX), brakingKick(vy, nextVY));
+      accumulation -= TICK_MS;
+    }
     if (follow) recenter();
     if (round.result) { mode = 'result'; resultStart = now; previousTrace = round.trace.slice(); }
     updateControls();
-  } else if (mode === 'result' && resultStart !== null) {
-    const duration = round.result === 'won' && !reducedMotion ? CELEBRATION_TICKS : EXPLOSION_TICKS;
-    if (now - resultStart >= duration * TICK_MS) resultStart = null;
-    change();
-  }
+  } else if (mode === 'result') {
+    if (resultStart !== null) {
+      const duration = round.result === 'won' && !reducedMotion ? CELEBRATION_TICKS : EXPLOSION_TICKS;
+      if (now - resultStart >= duration * TICK_MS) resultStart = null;
+      change();
+    }
+    animateIdleAntennae(elapsed, false);
+  } else animateIdleAntennae(elapsed, true);
   animateCamera(elapsed);
   animateTutorial(now);
   if (!reducedMotion && mode === 'plan' && (preview || bombs[selected].x !== null)) change();
