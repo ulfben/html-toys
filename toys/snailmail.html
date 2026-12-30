@@ -65,10 +65,12 @@ h1 { margin: 0; font: 700 clamp(28px, 4vw, 42px)/1 Georgia, serif; letter-spacin
 .stage-tools { display: flex; flex-shrink: 0; align-items: center; gap: 6px }
 #status, #clock { background: #f9f8f2ee; color: var(--ink); border: 1px solid #b9c9b9; border-radius: 7px; padding: 7px 10px; font-size: .8rem; font-weight: 650 }
 #clock { flex: none; font-variant-numeric: tabular-nums }
-#debug, #share { background: transparent; color: var(--quiet); border: 1px solid var(--line); font-size: .75rem; min-height: 32px; padding: 4px 8px }
+#debug, #share, #open-code { background: transparent; color: var(--quiet); border: 1px solid var(--line); font-size: .75rem; min-height: 32px; padding: 4px 8px }
 #share { display: inline-flex; align-items: center; gap: 5px; background: #dcebe1; color: var(--green); border-color: #9ebfae }
 #share:hover:not(:disabled) { background: #c9e2d4 }
 #share svg { flex: none; width: 15px; height: 15px }
+#open-code { color: var(--green); border-color: #9ebfae }
+#open-code:hover:not(:disabled) { background: #dcebe1 }
 #debug[aria-pressed="true"] { color: var(--accent); background: #f6e5d7; border-color: var(--accent) }
 .controls { padding: 11px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); display: grid; grid-template-columns: minmax(0, 1fr) minmax(230px, .75fr) auto; gap: 12px; align-items: center }
 .section-label { font-size: 11px; color: var(--quiet); font-weight: 800; letter-spacing: .06em; text-transform: uppercase; margin: 0 0 6px }
@@ -96,9 +98,9 @@ input[type=range] { width: 100%; min-width: 0; height: 34px; margin: 0; accent-c
 .actions { display: flex; flex-direction: column; gap: 6px; min-width: 135px }
 #run { background: var(--green); color: white; border: 1px solid var(--green); font-size: .95rem; min-height: 46px; white-space: nowrap }
 #clear { font-size: .78rem; min-height: 36px }
-#share-dialog, #share-error-dialog { color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; width: min(520px, calc(100% - 24px)); padding: 20px }
-#share-dialog::backdrop, #share-error-dialog::backdrop { background: #263d3766 }
-#share-dialog h2, #share-error-dialog h2 { margin: 0 0 10px; font-size: 1.25rem }
+#share-dialog, #share-error-dialog, #open-code-dialog { color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; width: min(520px, calc(100% - 24px)); padding: 20px }
+#share-dialog::backdrop, #share-error-dialog::backdrop, #open-code-dialog::backdrop { background: #263d3766 }
+#share-dialog h2, #share-error-dialog h2, #open-code-dialog h2 { margin: 0 0 10px; font-size: 1.25rem }
 #share-error-dialog p { margin: 8px 0; color: var(--quiet); font-size: .9rem; overflow-wrap: anywhere }
 #share-error-reason { font-weight: 650 }
 .share-format { display: flex; gap: 6px; margin-bottom: 10px }
@@ -109,6 +111,12 @@ input[type=range] { width: 100%; min-width: 0; height: 34px; margin: 0; accent-c
 .share-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; align-items: center; margin-top: 12px }
 #share-feedback { flex: 1 1 100%; font-size: .8rem; color: var(--quiet) }
 #share-feedback:empty { display: none }
+#open-code-input { display: block; width: 100%; resize: vertical; min-height: 90px; max-height: 38vh; margin-top: 6px; padding: 9px; font: 16px/1.45 system-ui, sans-serif; color: var(--ink); background: var(--page); border: 1px solid var(--line); border-radius: 6px }
+#open-code-input:focus-visible { outline: 2px solid var(--green); outline-offset: 2px }
+#open-code-dialog label { color: var(--quiet); font-size: .9rem }
+#open-code-feedback { color: var(--accent); margin: 10px 0 0; font-size: .85rem; overflow-wrap: anywhere }
+#open-code-feedback:empty { display: none }
+#load-code { color: white; background: var(--green); border-color: var(--green) }
 @media (max-width: 1050px) {
   #cards.many { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px }
   #cards.many .card { height: 48px }
@@ -149,6 +157,11 @@ input[type=range] { width: 100%; min-width: 0; height: 34px; margin: 0; accent-c
   #level-number { min-width: 44px }
   .card strong { font-size: 11px }
 }
+@media (max-width: 440px) {
+  .stage-status { flex-wrap: wrap }
+  #status { flex: 1 1 100% }
+  .stage-tools { margin-left: auto }
+}
 </style>
 </head>
 <body>
@@ -159,7 +172,7 @@ input[type=range] { width: 100%; min-width: 0; height: 34px; margin: 0; accent-c
       <div class="game-meta">
         <p class="subtitle">Special delivery, by any means necessary.</p>
         <!-- Increment this build number for each commit that changes this file. -->
-        <span class="build">Build <span id="build-number">8</span></span>
+        <span class="build">Build <span id="build-number">9</span></span>
       </div>
     </div>
     <nav class="level-nav" aria-label="Choose level">
@@ -173,7 +186,8 @@ input[type=range] { width: 100%; min-width: 0; height: 34px; margin: 0; accent-c
     <div id="victory" class="victory" hidden><div aria-hidden="true">✓</div><h2>Delivered!</h2><p id="victory-detail"></p></div>
   </section>
   <div class="stage-status"><div id="status" role="status" aria-live="polite"></div><div class="stage-tools">
-    <button id="share" aria-label="Share level"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.6 10.5 15.4 6.5 M8.6 13.5 15.4 17.5"/><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/></svg>Share</button>
+    <button id="share" aria-label="Share setup" title="Share current setup"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.6 10.5 15.4 6.5 M8.6 13.5 15.4 17.5"/><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/></svg>Share</button>
+    <button id="open-code" aria-label="Open share code or link" title="Open a shared puzzle">Open</button>
     <button id="debug" aria-pressed="false" title="Toggle debug overlays">Debug</button><div id="clock">0.00 s</div>
   </div></div>
   <section class="controls" aria-label="Round controls">
@@ -190,7 +204,7 @@ input[type=range] { width: 100%; min-width: 0; height: 34px; margin: 0; accent-c
   </section>
 </main>
 <dialog id="share-dialog" aria-labelledby="share-title">
-  <h2 id="share-title">Share level</h2>
+  <h2 id="share-title">Share setup</h2>
   <div class="share-format" role="group" aria-label="Share format">
     <button id="share-compact" aria-pressed="true">Compact link</button><button id="share-words" aria-pressed="false">Word code</button>
   </div>
@@ -202,6 +216,13 @@ input[type=range] { width: 100%; min-width: 0; height: 34px; margin: 0; accent-c
   <p id="share-error-reason" role="alert"></p>
   <p id="share-error-help">Check that you copied the whole link, and try refreshing the game if it was shared from a newer build.</p>
   <div class="share-actions"><button id="close-share-error">Continue playing</button></div>
+</dialog>
+<dialog id="open-code-dialog" aria-labelledby="open-code-title">
+  <h2 id="open-code-title">Open a shared puzzle</h2>
+  <label for="open-code-input">Paste a share code or complete link</label>
+  <textarea id="open-code-input" rows="4" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+  <p id="open-code-feedback" role="alert"></p>
+  <div class="share-actions"><button id="load-code">Open</button><button id="close-code">Cancel</button></div>
 </dialog>
 <script>
 'use strict';
@@ -349,13 +370,15 @@ function step(round, level) {
 // Level: dimensions, bomb/rectangle counts, optional-field flags, max fuse and
 // length-prefixed UTF-8 text, then spawn, goal and ordered rectangles.
 // Solution: a built-in ID/revision or an embedded level, then ordered bomb slots.
+// Plan (v2, kind 3): one built-in reference bit, the level and the same slots.
+// A plan captures the player's setup independently of the round's outcome.
 // A slot has one placed bit, followed by its coordinates/fuse or an optional
 // override for an unused slot's default fuse. Zero-pad the final byte before CRC.
 // The binary codec is independent of its textual representation.
 const FORMAT_VERSION = 2, PHYSICS_VERSION = 1;
 const CRC32_POLYNOMIAL = 0x04c11db7;
 const CRC32_RESIDUE = parseInt('ulfben', 36); // 0x6e44547f
-const PACKET = {level: 0, builtinSolution: 1, customSolution: 2};
+const PACKET = {level: 0, builtinSolution: 1, customSolution: 2, plan: 3};
 const MAX_DIMENSION = 32767; // Keeps squared fixed-point distances exactly representable.
 const MAX_BOMBS = 255, MAX_RECTANGLES = 4096, MAX_TEXT_BYTES = 4096;
 const MAX_PACKET_BYTES = 49152;
@@ -601,8 +624,7 @@ function winningTick(layout, plan) {
 function encodeLevel(layout, version = FORMAT_VERSION) {
   return encodePacket(PACKET.level, w => writeLevel(w, layout), version);
 }
-function encodeSolution(layout, plan, reference = undefined, version = FORMAT_VERSION) {
-  validateLevel(layout); validatePlan(layout, plan); winningTick(layout, plan);
+function resolveBuiltin(layout, reference) {
   let builtin = BUILTIN_LEVELS.find(entry => entry.level === layout);
   if (reference !== undefined) {
     builtin = reference === null ? undefined : BUILTIN_LEVELS.find(entry => entry.id === reference.id && entry.revision === reference.revision);
@@ -610,7 +632,23 @@ function encodeSolution(layout, plan, reference = undefined, version = FORMAT_VE
       requireShare(builtin && shareText(encodeLevel(builtin.level)) === shareText(encodeLevel(layout)), 'Built-in level reference does not match the layout');
     }
   }
+  return builtin;
+}
+function encodeSolution(layout, plan, reference = undefined, version = FORMAT_VERSION) {
+  validateLevel(layout); validatePlan(layout, plan); winningTick(layout, plan);
+  const builtin = resolveBuiltin(layout, reference);
   return encodePacket(builtin ? PACKET.builtinSolution : PACKET.customSolution, w => {
+    if (builtin) { w.varuint(builtin.id); w.varuint(builtin.revision); }
+    else writeLevel(w, layout);
+    writePlan(w, layout, plan);
+  }, version);
+}
+function encodePlan(layout, plan, reference = undefined, version = FORMAT_VERSION) {
+  requireShare(version === 2, 'Share plans require format version 2');
+  validateLevel(layout); validatePlan(layout, plan);
+  const builtin = resolveBuiltin(layout, reference);
+  return encodePacket(PACKET.plan, w => {
+    w.write(builtin ? 1 : 0, 1);
     if (builtin) { w.varuint(builtin.id); w.varuint(builtin.revision); }
     else writeLevel(w, layout);
     writePlan(w, layout, plan);
@@ -626,20 +664,22 @@ function decodePacket(bytes) {
   const r = new BitReader(payload);
   r.read(4);
   const kind = r.read(2), reserved = r.read(2);
-  requireShare(reserved === 0 && kind !== 3, 'Unsupported share packet kind');
+  requireShare(reserved === 0 && (kind !== PACKET.plan || formatVersion === 2), 'Unsupported share packet kind');
   const physicsVersion = r.varuint(255);
   requireShare(physicsVersion === PHYSICS_VERSION, `Unsupported physics version ${physicsVersion}`);
   let layout, reference = null;
-  if (kind === PACKET.builtinSolution) {
+  const builtinLayout = kind === PACKET.builtinSolution || (kind === PACKET.plan && r.read(1) === 1);
+  if (builtinLayout) {
     const id = r.varuint(65535), revision = r.varuint(65535);
     const builtin = BUILTIN_LEVELS.find(entry => entry.id === id && entry.revision === revision);
     requireShare(builtin, 'This built-in level revision is unavailable');
     layout = structuredClone(builtin.level); reference = {id, revision};
   } else layout = readLevel(r);
-  const packet = {formatVersion, physicsVersion, kind: kind === PACKET.level ? 'level' : 'solution', level: layout, reference};
+  const packetKind = kind === PACKET.level ? 'level' : kind === PACKET.plan ? 'plan' : 'solution';
+  const packet = {formatVersion, physicsVersion, kind: packetKind, level: layout, reference};
   if (kind !== PACKET.level) packet.bombs = readPlan(r, layout);
   r.finish();
-  if (packet.bombs) packet.completionTick = winningTick(layout, packet.bombs);
+  if (packet.kind === 'solution') packet.completionTick = winningTick(layout, packet.bombs);
   return packet;
 }
 function shareText(bytes) {
@@ -847,10 +887,12 @@ function encodeText(bytes, encoding = 'compact') {
 }
 const levelCode = (layout, encoding = 'compact', version = FORMAT_VERSION) => encodeText(encodeLevel(layout, version), encoding);
 const solutionCode = (layout, plan, reference, encoding = 'compact', version = FORMAT_VERSION) => encodeText(encodeSolution(layout, plan, reference, version), encoding);
+const planCode = (layout, plan, reference, encoding = 'compact', version = FORMAT_VERSION) => encodeText(encodePlan(layout, plan, reference, version), encoding);
 function encodeShare(packet, encoding = 'compact') {
   checksumLength(packet.formatVersion);
   requireShare(packet.physicsVersion === PHYSICS_VERSION, 'Unsupported physics version');
   if (packet.kind === 'level') return levelCode(packet.level, encoding, packet.formatVersion);
+  if (packet.kind === 'plan') return planCode(packet.level, packet.bombs, packet.reference, encoding, packet.formatVersion);
   requireShare(packet.kind === 'solution', 'Unsupported packet kind');
   return solutionCode(packet.level, packet.bombs, packet.reference, encoding, packet.formatVersion);
 }
@@ -910,7 +952,7 @@ function loadLevel(index, plan = null) {
   levelIndex = clamp(index, 0, sessionLevels.length - 1);
   level = sessionLevels[levelIndex];
   bombs = plan ? structuredClone(plan) : initialPlan(level);
-  selected = 0; trayPage = 0; armed = !plan; previousTrace = []; mode = 'plan'; round = makeRound(level, bombs); resultStart = null;
+  selected = 0; trayPage = 0; armed = !bombs.some(b => b.x !== null); previousTrace = []; mode = 'plan'; round = makeRound(level, bombs); resultStart = null;
   $('level-number').textContent = levelIndex >= LEVELS.length ? 'Custom' : `${levelIndex + 1} / ${sessionLevels.length}`;
   $('level-title').textContent = level.name;
   $('level-hint').textContent = level.hint ?? ''; $('level-hint').hidden = !level.hint;
@@ -967,9 +1009,6 @@ function updateControls() {
     mode === 'run' ? '■ Stop round' : mode === 'result' ? '↺ Try again' : '▶ Start round';
   $('clear').textContent = won ? 'Edit solution' : 'Clear bombs';
   $('clear').disabled = !won && (!planning || !bombs.some(b => b.x !== null));
-  $('share').disabled = mode === 'run';
-  $('share').setAttribute('aria-label', won ? 'Share solution' : 'Share level');
-  $('share').title = won ? 'Share solution' : 'Share level';
   $('victory').hidden = !won;
   if (won) {
     const count = round.bombs.filter(b => b.fired).length;
@@ -1043,7 +1082,8 @@ function openShare(input) {
     sessionLevels.push(packet.level);
     loadLevel(sessionLevels.length - 1, packet.bombs);
   }
-  $('status').textContent = packet.kind === 'solution' ? 'Shared solution loaded · start round to replay' : 'Shared level loaded';
+  $('status').textContent = packet.kind === 'solution' ? 'Shared solution loaded · start round to replay' :
+    packet.kind === 'plan' ? 'Shared setup loaded' : 'Shared level loaded';
   return packet;
 }
 function openShareFromLocation() {
@@ -1074,9 +1114,7 @@ function updateShareDialog() {
 }
 $('share').addEventListener('click', () => {
   try {
-    const won = mode === 'result' && round.result === 'won';
-    sharingPacket = won ? encodeSolution(level, bombs) : encodeLevel(level);
-    $('share-title').textContent = won ? 'Share solution' : 'Share level';
+    sharingPacket = encodePlan(level, bombs);
     updateShareDialog();
     $('share-dialog').showModal();
   } catch (error) {
@@ -1094,20 +1132,37 @@ $('copy-share').addEventListener('click', async () => {
   }
 });
 $('close-share').addEventListener('click', () => $('share-dialog').close());
+$('open-code').addEventListener('click', () => {
+  $('open-code-input').value = '';
+  $('open-code-feedback').textContent = '';
+  $('open-code-dialog').showModal();
+  $('open-code-input').focus();
+});
+$('load-code').addEventListener('click', () => {
+  try {
+    openShare($('open-code-input').value);
+    $('open-code-dialog').close();
+  } catch (error) {
+    $('open-code-feedback').textContent = error.message;
+  }
+});
+$('close-code').addEventListener('click', () => $('open-code-dialog').close());
 
 // The same string APIs can be called from a future editor, paste field or scanner.
 window.snailMail = Object.freeze({
   encodeLevel: (layout = level, encoding = 'compact') => levelCode(layout, encoding),
   encodeSolution: (layout = level, plan = bombs, reference, encoding = 'compact') => solutionCode(layout, plan, reference, encoding),
+  encodePlan: (layout = level, plan = bombs, encoding = 'compact') => planCode(layout, plan, undefined, encoding),
   encode: encodeShare,
   decode: decodeShare,
-  binary: Object.freeze({encodeLevel, encodeSolution, decodePacket, crc32}),
+  binary: Object.freeze({encodeLevel, encodeSolution, encodePlan, decodePacket, crc32}),
   open: openShare,
   level: () => structuredClone(level),
   bombs: () => structuredClone(bombs),
   createPlan: layout => { validateLevel(layout); return initialPlan(layout); },
   levelLink: (layout = level, encoding = 'compact') => makeShareLink(levelCode(layout, encoding)),
-  solutionLink: (layout = level, plan = bombs, encoding = 'compact') => makeShareLink(solutionCode(layout, plan, undefined, encoding))
+  solutionLink: (layout = level, plan = bombs, encoding = 'compact') => makeShareLink(solutionCode(layout, plan, undefined, encoding)),
+  planLink: (layout = level, plan = bombs, encoding = 'compact') => makeShareLink(planCode(layout, plan, undefined, encoding))
 });
 
 // 5. Camera and pointer input. Pointer capture keeps a drag active outside the tray.
@@ -1233,6 +1288,24 @@ mapCanvas.addEventListener('pointermove', e => { if (mapCanvas.hasPointerCapture
 // 6. Artwork. Replace these drawing functions to change the visual style.
 const COLORS = {sky: '#e1eee3', grid: '#cdded1', soil: '#aab49b', soilLine: '#91a187', grass: '#587d59', goal: '#479b70', ink: '#29473c', shell: '#e59d60', shellLine: '#a45b40', snail: '#f6d2a0', bomb: '#364842', thread: '#777b76', fuse: '#d46b45'};
 const EXPLOSION_TICKS = 24;
+const SHAKE_TICKS = 18;
+const SHAKE_PATTERN = [[9,-5],[-7,6],[5,3],[-8,-4],[4,7],[-5,-6]];
+const CELEBRATION_TICKS = 85;
+const DELIVERY_COLORS = ['#d46b45', '#efb747', '#4b9b70', '#718bd0', '#ce6c9d', '#fff6dc'];
+const BURST_DIRECTIONS = [[0,-100],[38,-92],[71,-71],[92,-38],[100,0],[92,38],[71,71],[38,92],
+  [0,100],[-38,92],[-71,71],[-92,38],[-100,0],[-92,-38],[-71,-71],[-38,-92]];
+const deliveryParticles = Array.from({length: 48}, (_, i) => {
+  const [dx, dy] = BURST_DIRECTIONS[i % BURST_DIRECTIONS.length];
+  const radius = 30 + (i * 19) % 46;
+  const body = {x: fixed(Math.round(dx * radius / 100)), y: fixed(Math.round(dy * radius / 100)), vx: 0, vy: 0};
+  // An imaginary bomb behind the card scatters bodies with different weights.
+  blast(body, {x: 0, y: 0});
+  const weight = 100 + (i * 37) % 90;
+  body.vx = Math.trunc(body.vx * 100 / weight);
+  body.vy = Math.trunc(body.vy * 100 / weight);
+  return {...body, kind: i % 3, size: 5 + i % 4, color: DELIVERY_COLORS[i % DELIVERY_COLORS.length],
+    angle: i * .73, spin: ((i * 11) % 19 - 9) * .007};
+});
 function circle(context, x, y, radius, fill, stroke = null) {
   context.beginPath(); context.arc(x, y, radius, 0, Math.PI * 2); context.fillStyle = fill; context.fill();
   if (stroke) { context.strokeStyle = stroke; context.stroke(); }
@@ -1400,14 +1473,68 @@ function drawTrace(trace, showTime) {
     }
   }
 }
+function drawDeliveryParticle(p) {
+  const size = p.size;
+  ctx.fillStyle = p.color; ctx.strokeStyle = '#29473c88'; ctx.lineWidth = .9;
+  if (p.kind === 0) {
+    // A tiny colored envelope, complete with its folded flap.
+    ctx.fillRect(-size, -size * .65, size * 2, size * 1.3);
+    ctx.strokeRect(-size, -size * .65, size * 2, size * 1.3);
+    line(ctx, -size, -size * .65, 0, .5, '#fff8e9', 1);
+    line(ctx, size, -size * .65, 0, .5, '#fff8e9', 1);
+  } else if (p.kind === 1) {
+    // A stamp with a pale perforated border and a contrasting center.
+    ctx.fillStyle = '#fff8e9'; ctx.fillRect(-size * .8, -size, size * 1.6, size * 2);
+    ctx.fillStyle = p.color; ctx.fillRect(-size * .58, -size * .78, size * 1.16, size * 1.56);
+    circle(ctx, 0, 0, size * .27, '#fff8e9');
+  } else {
+    // Four-point sparkle.
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const angle = i * Math.PI / 4, r = i % 2 ? size * .27 : size;
+      const x = Math.cos(angle) * r, y = Math.sin(angle) * r;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.closePath(); ctx.fill();
+  }
+}
+function drawCelebration(now) {
+  if (reducedMotion || mode !== 'result' || round.result !== 'won' || resultStart === null) return;
+  const tick = Math.floor(Math.max(0, now - resultStart) / TICK_MS);
+  if (tick >= CELEBRATION_TICKS) return;
+  const card = $('victory').getBoundingClientRect(), field = canvas.getBoundingClientRect();
+  const centerX = card.left + card.width / 2 - field.left, centerY = card.top + card.height / 2 - field.top;
+  const alpha = clamp((CELEBRATION_TICKS - tick) / 22, 0, 1);
+  // Exact discrete ballistic motion, using the same fixed units, ticks and gravity.
+  for (const p of deliveryParticles) {
+    const x = centerX + (p.x + p.vx * tick) / UNIT;
+    const y = centerY + (p.y + p.vy * tick + GRAVITY * tick * (tick + 1) / 2) / UNIT;
+    ctx.save(); ctx.globalAlpha = alpha; ctx.translate(x, y); ctx.rotate(p.angle + p.spin * tick);
+    drawDeliveryParticle(p); ctx.restore();
+  }
+}
+function cameraShake(effectTick) {
+  let x = 0, y = 0;
+  if (mode === 'plan' || reducedMotion) return {x, y};
+  // Sample the decaying shake at fixed ticks, independently of frame rate.
+  for (const bomb of round.bombs) {
+    const age = Math.floor(effectTick - bomb.fuse);
+    if (!bomb.fired || age < 0 || age >= SHAKE_TICKS) continue;
+    const [dx, dy] = SHAKE_PATTERN[(age + bomb.id * 3) % SHAKE_PATTERN.length];
+    const fade = (SHAKE_TICKS - age) / SHAKE_TICKS;
+    x += dx * fade; y += dy * fade;
+  }
+  return {x: clamp(Math.round(x), -14, 14), y: clamp(Math.round(y), -14, 14)};
+}
 function drawWorld(now) {
+  // Visual effects can finish after the physics freezes at a round result.
+  const effectTick = round.tick + (mode === 'result' ? (resultStart === null ? EXPLOSION_TICKS : (now - resultStart) / TICK_MS) : 0);
+  const shake = cameraShake(effectTick);
   ctx.fillStyle = '#d1ded1'; ctx.fillRect(0, 0, camera.w, camera.h);
-  ctx.save(); ctx.scale(camera.scale, camera.scale); ctx.translate(-camera.x, -camera.y);
+  ctx.save(); ctx.translate(shake.x, shake.y); ctx.scale(camera.scale, camera.scale); ctx.translate(-camera.x, -camera.y);
   ctx.fillStyle = COLORS.sky; ctx.fillRect(0, 0, level.width, level.height);
   for (let x = 0; x <= level.width; x += 40) line(ctx, x, 0, x, level.height, COLORS.grid, .7);
   for (let y = 0; y <= level.height; y += 40) line(ctx, 0, y, level.width, y, COLORS.grid, .7);
-  // Visual effects can finish after the physics freezes at a round result.
-  const effectTick = round.tick + (mode === 'result' ? (resultStart === null ? EXPLOSION_TICKS : (now - resultStart) / TICK_MS) : 0);
   const activity = mode === 'plan' ? 0 : clamp(1 - (effectTick - round.tick) / EXPLOSION_TICKS, 0, 1);
   // Paint streaks behind the terrain so a rebound never leaves a trail
   // through the solid wall it just hit.
@@ -1423,6 +1550,7 @@ function drawWorld(now) {
   drawSnail(round.snail, round.motion, activity);
   if (preview) drawBomb(preview, true, bombs[preview.id].fuse, true);
   ctx.restore();
+  drawCelebration(now);
   if (preview && gesture?.touch) {
     const x = (preview.x - camera.x) * camera.scale, y = (preview.y - camera.y) * camera.scale;
     line(ctx, x, y, preview.pointer.x, preview.pointer.y, COLORS.fuse, 1.5);
@@ -1452,7 +1580,8 @@ function frame(now) {
     if (round.result) { mode = 'result'; resultStart = now; previousTrace = round.trace.slice(); }
     updateControls();
   } else if (mode === 'result' && resultStart !== null) {
-    if (now - resultStart >= EXPLOSION_TICKS * TICK_MS) resultStart = null;
+    const duration = round.result === 'won' && !reducedMotion ? CELEBRATION_TICKS : EXPLOSION_TICKS;
+    if (now - resultStart >= duration * TICK_MS) resultStart = null;
     change();
   }
   lastFrame = now;

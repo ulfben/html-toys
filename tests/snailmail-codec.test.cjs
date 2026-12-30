@@ -13,7 +13,7 @@ const html = fs.readFileSync(path.join(__dirname, '../toys/snailmail.html'), 'ut
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 const pureCode = script.split('// 4. Planning state.')[0];
 const codec = Function(pureCode + `
-  return {LEVELS, initialPlan, levelCode, solutionCode, encodeLevel,
+  return {LEVELS, initialPlan, levelCode, solutionCode, planCode, encodeLevel,
     encodeShare, decodeShare, decodePacket, crc16, crc32, crc32SuffixMask,
     CRC32_RESIDUE, SHARE_WORDS, wordText, wordBytes, shareBytes};
 `)();
@@ -135,6 +135,37 @@ test('a large custom level and its completed solution preserve every field', () 
   const wordCode = codec.encodeShare(decoded, 'words');
   assert.deepEqual(codec.decodeShare(wordCode), decoded);
   assert.equal(codec.encodeShare(codec.decodeShare(wordCode), 'words'), wordCode);
+});
+
+test('a shared setup preserves placements and edited unused fuses without a win', () => {
+  const level = codec.LEVELS[4];
+  const plan = codec.initialPlan(level);
+  Object.assign(plan[0], {x: 700, y: 470, fuse: 12});
+  plan[2].fuse = 111;
+
+  const code = codec.planCode(level, plan);
+  const decoded = codec.decodeShare(code);
+  assert.equal(decoded.kind, 'plan');
+  assert.equal(decoded.formatVersion, 2);
+  assert.deepEqual(decoded.reference, {id: 5, revision: 1});
+  assert.deepEqual(decoded.level, level);
+  assert.deepEqual(decoded.bombs, plan);
+  assert.equal(decoded.completionTick, undefined);
+  assert.equal(codec.crc32(codec.shareBytes(code)).toString(36), 'ulfben');
+  assert.equal(codec.encodeShare(decoded), code);
+  const words = codec.encodeShare(decoded, 'words');
+  assert.deepEqual(codec.decodeShare(`https://example.test/snailmail.html#w=${words.slice(2)}`), decoded);
+
+  const custom = {...level, name: 'Custom setup'};
+  const empty = codec.initialPlan(custom);
+  empty[0].fuse = 22;
+  const customCode = codec.planCode(custom, empty);
+  const customPacket = codec.decodeShare(customCode);
+  assert.equal(customPacket.reference, null);
+  assert.deepEqual(customPacket.level, custom);
+  assert.deepEqual(customPacket.bombs, empty);
+  assert.equal(codec.encodeShare(customPacket), customCode);
+  assert.throws(() => codec.planCode(level, plan, undefined, 'compact', 1), /version 2/);
 });
 
 test('optional empty text and a single permitted fuse value are lossless', () => {
