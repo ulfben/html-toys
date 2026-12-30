@@ -1,4 +1,21 @@
 <!doctype html>
+<!--
+                         .    :    .    :    .
+                 .:=+*#%%%%%%%%%%%%%%%%%%%%%%%%%#*+=:.
+            .=*#%%@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@%%#*=.
+        .+#%@@@@@@@@@@@@@%#*+=:.........:=+*#%@@@@@@@@@@@@@%#+.
+     :*%@@@@@@@@@@@@@%*=:     .:=+++++=:.     :=*%@@@@@@@@@@@@@%*:
+    +%@@@@@@@@@@@@@@#=     =*:    88     :*=     =#@@@@@@@@@@@@@@%+
+     :*%@@@@@@@@@@@@@%*=:     ':=+++++=:'     :=*%@@@@@@@@@@@@@%*:
+        '+#%@@@@@@@@@@@@@%#*+=:.........:=+*#%@@@@@@@@@@@@@%#+'
+            '=*#%%@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@%%#*='
+                 ':=+*#%%%%%%%%%%%%%%%%%%%%%%%%%#*+=:'
+                         '    :    '    :    '
+
+      every good student checks the source. :)
+
+//Ulf
+-->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -79,9 +96,11 @@ input[type=range] { width: 100%; min-width: 0; height: 34px; margin: 0; accent-c
 .actions { display: flex; flex-direction: column; gap: 6px; min-width: 135px }
 #run { background: var(--green); color: white; border: 1px solid var(--green); font-size: .95rem; min-height: 46px; white-space: nowrap }
 #clear { font-size: .78rem; min-height: 36px }
-#share-dialog { color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; width: min(520px, calc(100% - 24px)); padding: 20px }
-#share-dialog::backdrop { background: #263d3766 }
-#share-dialog h2 { margin: 0 0 10px; font-size: 1.25rem }
+#share-dialog, #share-error-dialog { color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; width: min(520px, calc(100% - 24px)); padding: 20px }
+#share-dialog::backdrop, #share-error-dialog::backdrop { background: #263d3766 }
+#share-dialog h2, #share-error-dialog h2 { margin: 0 0 10px; font-size: 1.25rem }
+#share-error-dialog p { margin: 8px 0; color: var(--quiet); font-size: .9rem; overflow-wrap: anywhere }
+#share-error-reason { font-weight: 650 }
 .share-format { display: flex; gap: 6px; margin-bottom: 10px }
 .share-format button { flex: 1; min-height: 36px; font-size: .85rem }
 .share-format button[aria-pressed="true"] { background: #dcebe1; color: var(--green); border-color: var(--green) }
@@ -140,7 +159,7 @@ input[type=range] { width: 100%; min-width: 0; height: 34px; margin: 0; accent-c
       <div class="game-meta">
         <p class="subtitle">Special delivery, by any means necessary.</p>
         <!-- Increment this build number for each commit that changes this file. -->
-        <span class="build">Build 7</span>
+        <span class="build">Build <span id="build-number">8</span></span>
       </div>
     </div>
     <nav class="level-nav" aria-label="Choose level">
@@ -176,7 +195,13 @@ input[type=range] { width: 100%; min-width: 0; height: 34px; margin: 0; accent-c
     <button id="share-compact" aria-pressed="true">Compact link</button><button id="share-words" aria-pressed="false">Word code</button>
   </div>
   <output id="share-url"></output>
-  <div class="share-actions"><span id="share-feedback" role="status"></span><button id="copy-code">Copy code</button><button id="copy-share">Copy link</button><button id="close-share">Close</button></div>
+  <div class="share-actions"><span id="share-feedback" role="status"></span><button id="copy-share">Copy link</button><button id="close-share">Close</button></div>
+</dialog>
+<dialog id="share-error-dialog" aria-labelledby="share-error-title" aria-describedby="share-error-reason share-error-help">
+  <h2 id="share-error-title">Could not open share link</h2>
+  <p id="share-error-reason" role="alert"></p>
+  <p id="share-error-help">Check that you copied the whole link, and try refreshing the game if it was shared from a newer build.</p>
+  <div class="share-actions"><button id="close-share-error">Continue playing</button></div>
 </dialog>
 <script>
 'use strict';
@@ -204,6 +229,16 @@ const BUILTIN_LEVELS = [
       {x: 600, y: 0, w: 100, h: 3180},
       {x: 0, y: 3180, w: 700, h: 100},
       {x: 100, y: 0, w: 500, h: 40}
+    ] } },
+  { id: 5, revision: 1, level: { name: 'Down and under',
+    width: 780, height: 480, spawn: {x: 140, y: 74},
+    goal: {x: 615, y: 64, w: 114, h: 76}, bombs: 4,
+    terrain: [
+      {x: 0, y: 0, w: 780, h: 28},
+      {x: 300, y: 28, w: 160, h: 100},
+      {x: 315, y: 128, w: 130, h: 100},
+      {x: 330, y: 228, w: 100, h: 57},
+      {x: 595, y: 140, w: 185, h: 28}
     ] } }
 ];
 const LEVELS = BUILTIN_LEVELS.map(entry => entry.level);
@@ -994,6 +1029,7 @@ $('run').addEventListener('click', () => {
 function makeShareLink(code) {
   const url = new URL(location.href);
   url.searchParams.delete('s'); url.searchParams.delete('w');
+  url.searchParams.set('v', $('build-number').textContent);
   url.hash = new URLSearchParams(code.startsWith('w:') ? {w: code.slice(2)} : {s: code}).toString();
   return url.href;
 }
@@ -1011,11 +1047,21 @@ function openShare(input) {
   return packet;
 }
 function openShareFromLocation() {
-  const fragment = new URLSearchParams(location.hash.slice(1));
-  if (!hasShareParams(fragment) && !hasShareParams(new URLSearchParams(location.search))) return;
-  try { openShare(location.href); }
-  catch (error) { $('status').textContent = `Cannot open share: ${error.message}`; }
+  const errorDialog = $('share-error-dialog');
+  if (!location.hash && !hasShareParams(new URLSearchParams(location.search))) {
+    if (errorDialog.open) errorDialog.close();
+    return;
+  }
+  try {
+    openShare(location.href);
+    if (errorDialog.open) errorDialog.close();
+  } catch (error) {
+    $('status').textContent = 'Could not open share link';
+    $('share-error-reason').textContent = error.message;
+    if (!errorDialog.open) errorDialog.showModal();
+  }
 }
+$('close-share-error').addEventListener('click', () => $('share-error-dialog').close());
 let sharingPacket, sharingEncoding = 'compact';
 function updateShareDialog() {
   const words = sharingEncoding === 'words';
@@ -1023,7 +1069,7 @@ function updateShareDialog() {
   $('share-compact').setAttribute('aria-pressed', String(!words));
   $('share-words').setAttribute('aria-pressed', String(words));
   $('share-url').classList.toggle('word-code', words);
-  $('share-url').textContent = words ? code.slice(2).replaceAll('-', ' ') : makeShareLink(code);
+  $('share-url').textContent = makeShareLink(code);
   $('share-feedback').textContent = '';
 }
 $('share').addEventListener('click', () => {
@@ -1039,18 +1085,14 @@ $('share').addEventListener('click', () => {
 });
 $('share-compact').addEventListener('click', () => { sharingEncoding = 'compact'; updateShareDialog(); });
 $('share-words').addEventListener('click', () => { sharingEncoding = 'words'; updateShareDialog(); });
-async function copyShare(asLink) {
-  const code = encodeText(sharingPacket, sharingEncoding);
-  const text = asLink ? makeShareLink(code) : sharingEncoding === 'words' ? code.slice(2).replaceAll('-', ' ') : code;
+$('copy-share').addEventListener('click', async () => {
   try {
-    await navigator.clipboard.writeText(text);
+    await navigator.clipboard.writeText($('share-url').textContent);
     $('share-feedback').textContent = 'Copied!';
   } catch {
-    $('share-feedback').textContent = 'Select the displayed text to copy it.';
+    $('share-feedback').textContent = 'Select the displayed link to copy it.';
   }
-}
-$('copy-share').addEventListener('click', () => copyShare(true));
-$('copy-code').addEventListener('click', () => copyShare(false));
+});
 $('close-share').addEventListener('click', () => $('share-dialog').close());
 
 // The same string APIs can be called from a future editor, paste field or scanner.
