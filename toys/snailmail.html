@@ -35,9 +35,19 @@ h1 { margin: 0; font: 700 clamp(28px, 4vw, 42px)/1 Georgia, serif; letter-spacin
 .map { position: absolute; top: 12px; right: 12px; background: #f9f8f2ed; border: 1px solid #aebfb3; border-radius: 8px; padding: 7px; width: 188px }
 .map label { display: flex; justify-content: space-between; align-items: center; color: var(--quiet); font-size: 11px; font-weight: 700; margin-bottom: 4px }
 #map { display: block; width: 100%; height: 66px; border-radius: 4px; background: #e0ebe0; touch-action: none; cursor: crosshair }
-.stage-status { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-top: -5px; pointer-events: none }
+.map.tall { width: 108px; height: min(240px, calc(100% - 24px)); display: flex; flex-direction: column }
+.map.tall label { flex-wrap: wrap }
+.map.tall #map { flex: 1; min-height: 0; height: auto }
+.victory { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(320px, calc(100% - 40px)); padding: 18px 22px; background: #f9f8f2f5; color: var(--green); border: 2px solid var(--green); border-radius: 16px; text-align: center; box-shadow: 0 8px 26px #263d3733; pointer-events: none }
+.victory [aria-hidden] { font-size: 30px; line-height: 1 }
+.victory h2 { font: 700 clamp(32px, 5vw, 48px)/1 Georgia, serif; margin: 4px 0 8px; letter-spacing: -.05em }
+.victory p { color: var(--quiet); margin: 0; font-size: .85rem; font-weight: 650 }
+.stage-status { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-top: -5px }
+.stage-tools { display: flex; flex-shrink: 0; align-items: center; gap: 6px }
 #status, #clock { background: #f9f8f2ee; color: var(--ink); border: 1px solid #b9c9b9; border-radius: 7px; padding: 7px 10px; font-size: .8rem; font-weight: 650 }
 #clock { flex: none; font-variant-numeric: tabular-nums }
+#debug { background: transparent; color: var(--quiet); border: 1px solid var(--line); font-size: .75rem; min-height: 32px; padding: 4px 8px }
+#debug[aria-pressed="true"] { color: var(--accent); background: #f6e5d7; border-color: var(--accent) }
 .controls { padding: 11px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); display: grid; grid-template-columns: minmax(0, 1fr) minmax(230px, .75fr) auto; gap: 12px; align-items: center }
 .section-label { font-size: 11px; color: var(--quiet); font-weight: 800; letter-spacing: .06em; text-transform: uppercase; margin: 0 0 6px }
 #cards { display: flex; gap: 6px; align-items: stretch; min-width: 0; touch-action: none }
@@ -59,6 +69,11 @@ input[type=range] { width: 100%; min-width: 0; height: 34px; margin: 0; accent-c
 .actions { display: flex; flex-direction: column; gap: 6px; min-width: 135px }
 #run { background: var(--green); color: white; border: 1px solid var(--green); font-size: .95rem; min-height: 46px; white-space: nowrap }
 #clear { font-size: .78rem; min-height: 36px }
+@media (max-width: 1050px) {
+  #cards.many { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px }
+  #cards.many .card { height: 48px }
+  #cards.many .icon { font-size: 17px; line-height: 18px }
+}
 @media (max-width: 800px) {
   main { gap: 8px; padding: 10px 12px max(10px, env(safe-area-inset-bottom)) }
   .controls { grid-template-columns: minmax(0, 1fr) auto; gap: 7px 12px; padding: 9px }
@@ -68,12 +83,14 @@ input[type=range] { width: 100%; min-width: 0; height: 34px; margin: 0; accent-c
   .actions { min-width: 105px }
   .subtitle { display: none }
   .map { width: 132px; padding: 5px; right: 7px; top: 7px }
+  .map.tall { width: 92px; height: min(172px, calc(100% - 14px)) }
   #map { height: 48px }
   .map label { font-size: 10px }
   .level-info { top: 8px; left: 9px; max-width: calc(100% - 150px) }
   .level-info p { font-size: .73rem }
   .stage-status { margin-top: -3px }
   #status, #clock { font-size: .72rem; padding: 5px 7px }
+  .stage-tools { gap: 4px }
 }
 @media (max-height: 540px) and (orientation: landscape) {
   main { padding: 5px 9px; gap: 5px }
@@ -103,15 +120,16 @@ input[type=range] { width: 100%; min-width: 0; height: 34px; margin: 0; accent-c
   <section class="stage" aria-label="Playfield">
     <canvas id="world" aria-label="Drag bombs here, or tap a bomb card and then the field. Drag empty space to pan."></canvas>
     <div class="level-info"><h2 id="level-title"></h2><p id="level-hint"></p></div>
-    <div class="map"><label for="map">Map <span>Drag to pan</span></label><canvas id="map" aria-label="Level overview and camera position"></canvas></div>
+    <div class="map" id="map-panel"><label for="map">Map <span>Drag to pan</span></label><canvas id="map" aria-label="Level overview and camera position"></canvas></div>
+    <div id="victory" class="victory" hidden><div aria-hidden="true">✓</div><h2>Delivered!</h2><p id="victory-detail"></p></div>
   </section>
-  <div class="stage-status"><div id="status" role="status" aria-live="polite"></div><div id="clock">0.00 s</div></div>
+  <div class="stage-status"><div id="status" role="status" aria-live="polite"></div><div class="stage-tools"><button id="debug" aria-pressed="false" title="Toggle debug overlays">Debug</button><div id="clock">0.00 s</div></div></div>
   <section class="controls" aria-label="Round controls">
     <div class="inventory"><p class="section-label">Bomb tray · drag to place</p><div id="cards"></div></div>
     <div class="fuse">
       <div class="fuse-heading"><label class="section-label" for="fuse" id="fuse-label">Bomb fuse</label><output id="fuse-value" for="fuse">0.10 s</output></div>
       <div class="fuse-row"><button id="minus" aria-label="Decrease fuse by 0.01 seconds">−</button><input id="fuse" type="range" min="10" max="300" step="1" value="10"><button id="plus" aria-label="Increase fuse by 0.01 seconds">+</button></div>
-      <div class="subrow"><span>0.10 s</span><button id="remove">Remove bomb</button><span>3.00 s</span></div>
+      <div class="subrow"><span>0.10 s</span><button id="remove">Remove bomb</button><span id="fuse-max">3.00 s</span></div>
     </div>
     <div class="actions"><button id="run">▶ Start round</button><button id="clear">Clear bombs</button></div>
   </section>
@@ -132,7 +150,17 @@ const LEVELS = [
   { name: 'Air mail', hint: 'Chain bombs in mid-air. The far ledge is too high and distant for a single blast.',
     width: 1560, height: 640, spawn: {x: 192, y: 446},
     goal: {x: 1370, y: 208, w: 114, h: 102}, bombs: 4,
-    terrain: [{x: 0, y: 460, w: 325, h: 180}, {x: 1270, y: 310, w: 290, h: 330}] }
+    terrain: [{x: 0, y: 460, w: 325, h: 180}, {x: 1270, y: 310, w: 290, h: 330}] },
+  { name: 'Up and over', hint: 'Bomb-jump up the left shaft, cross above the divider, then fall down the right shaft.',
+    width: 700, height: 3280, spawn: {x: 200, y: 3166},
+    goal: {x: 390, y: 3060, w: 210, h: 120}, bombs: 6, maxFuse: 500,
+    terrain: [
+      {x: 0, y: 0, w: 100, h: 3180},
+      {x: 300, y: 760, w: 90, h: 2420},
+      {x: 600, y: 0, w: 100, h: 3180},
+      {x: 0, y: 3180, w: 700, h: 100},
+      {x: 100, y: 0, w: 500, h: 40}
+    ] }
 ];
 
 // 2. Simulation. Integer positions in thousandths of a world unit;
@@ -223,21 +251,27 @@ const coarsePointer = matchMedia('(pointer: coarse)');
 const camera = {x: 0, y: 0, scale: 1, w: 1, h: 1};
 let levelIndex = 0, level, bombs, round, selected = 0, armed = true, mode = 'plan';
 let previousTrace = [], follow = true, dirty = true, preview = null;
-let accumulation = 0, lastFrame = 0;
+let accumulation = 0, lastFrame = 0, resultStart = null;
+// Debug overlays are opt-in. Future diagnostic drawings can use this flag too.
+let debug = false;
 const change = () => { dirty = true; };
+const maxFuse = () => level.maxFuse ?? 300;
 function loadLevel(index) {
   cancelGesture();
   levelIndex = clamp(index, 0, LEVELS.length - 1);
   level = LEVELS[levelIndex];
   bombs = Array.from({length: level.bombs}, (_, i) => ({id: i, x: null, y: null, fuse: 10 + i * 40}));
-  selected = 0; armed = true; previousTrace = []; mode = 'plan'; round = makeRound(level, bombs);
+  selected = 0; armed = true; previousTrace = []; mode = 'plan'; round = makeRound(level, bombs); resultStart = null;
   $('level-number').textContent = `${levelIndex + 1} / ${LEVELS.length}`;
   $('level-title').textContent = level.name; $('level-hint').textContent = level.hint;
   $('prev').disabled = levelIndex === 0; $('next').disabled = levelIndex === LEVELS.length - 1;
+  $('fuse').max = maxFuse(); $('fuse-max').textContent = seconds(maxFuse());
+  $('map-panel').classList.toggle('tall', level.height > level.width * 1.5);
   buildCards(); resize(); recenter(); updateControls();
 }
 function buildCards() {
   const tray = $('cards'); tray.replaceChildren();
+  tray.classList.toggle('many', bombs.length > 4);
   const center = document.createElement('button'); center.className = 'card';
   center.innerHTML = '<span class="icon">⌖</span><strong>Snail</strong><small>Recenter</small>';
   center.addEventListener('click', () => { armed = false; recenter(); updateControls(); }); tray.append(center);
@@ -254,6 +288,7 @@ function selectBomb(id, place = false) {
 }
 function updateControls() {
   const planning = mode === 'plan', bomb = bombs[selected];
+  const won = mode === 'result' && round.result === 'won';
   for (const card of $('cards').querySelectorAll('[data-bomb]')) {
     const b = bombs[Number(card.dataset.bomb)];
     const runtimeBomb = round.bombs.find(other => other.id === b.id);
@@ -266,35 +301,54 @@ function updateControls() {
   }
   $('fuse-label').textContent = `Bomb ${selected + 1} fuse`;
   $('fuse-value').textContent = seconds(bomb.fuse); $('fuse').value = bomb.fuse;
-  $('fuse').disabled = !planning; $('minus').disabled = !planning || bomb.fuse <= 10; $('plus').disabled = !planning || bomb.fuse >= 300;
+  $('fuse').disabled = !planning; $('minus').disabled = !planning || bomb.fuse <= 10; $('plus').disabled = !planning || bomb.fuse >= maxFuse();
   $('remove').disabled = !planning || bomb.x === null;
   $('run').disabled = planning && !bombs.some(b => b.x !== null);
-  $('run').textContent = mode === 'run' ? '■ Stop round' : mode === 'result' ? '↺ Try again' : '▶ Start round';
-  $('clear').disabled = !planning || !bombs.some(b => b.x !== null);
+  $('run').textContent = won ? (levelIndex === LEVELS.length - 1 ? '↺ Play from start' : 'Next level →') :
+    mode === 'run' ? '■ Stop round' : mode === 'result' ? '↺ Try again' : '▶ Start round';
+  $('clear').textContent = won ? '↺ Retry level' : 'Clear bombs';
+  $('clear').disabled = !won && (!planning || !bombs.some(b => b.x !== null));
+  $('victory').hidden = !won;
+  if (won) {
+    const count = round.bombs.filter(b => b.fired).length;
+    $('victory-detail').textContent = `Level ${levelIndex + 1} complete · ${count} bomb${count === 1 ? '' : 's'} fired · ${seconds(round.tick)}`;
+  }
   canvas.classList.toggle('armed', planning && armed);
   let message = armed ? (coarsePointer.matches ? 'Aim above your finger · two fingers to pan' : 'Click to place · right-drag to pan') : 'Drag bombs to move them · drag empty space to pan';
   if (mode === 'run') message = 'Delivery in progress…';
-  if (mode === 'result') message = {won: 'Delivered! Try the next level.', fell: 'Lost in transit. Adjust the bombs and try again.', missed: 'Delivery missed. Adjust the bombs and try again.'}[round.result];
+  if (mode === 'result') message = {won: `Delivered! Level ${levelIndex + 1} complete.`, fell: 'Lost in transit. Adjust the bombs and try again.', missed: 'Delivery missed. Adjust the bombs and try again.'}[round.result];
   if ($('status').textContent !== message) $('status').textContent = message;
   $('clock').textContent = seconds(round.tick);
   change();
 }
-function setFuse(value) { bombs[selected].fuse = clamp(Math.round(value), 10, 300); updateControls(); }
+function setFuse(value) { bombs[selected].fuse = clamp(Math.round(value), 10, maxFuse()); updateControls(); }
+function returnToPlanning() {
+  cancelGesture();
+  previousTrace = round.trace.slice(); round = makeRound(level, bombs);
+  mode = 'plan'; armed = false; resultStart = null; recenter(); updateControls();
+}
 $('fuse').addEventListener('input', e => setFuse(Number(e.target.value)));
 $('minus').addEventListener('click', () => setFuse(bombs[selected].fuse - 1));
 $('plus').addEventListener('click', () => setFuse(bombs[selected].fuse + 1));
 $('remove').addEventListener('click', () => { Object.assign(bombs[selected], {x: null, y: null}); armed = true; updateControls(); });
-$('clear').addEventListener('click', () => { bombs.forEach(b => Object.assign(b, {x: null, y: null})); previousTrace = []; armed = true; updateControls(); });
+$('clear').addEventListener('click', () => {
+  if (mode === 'result' && round.result === 'won') returnToPlanning();
+  else { bombs.forEach(b => Object.assign(b, {x: null, y: null})); previousTrace = []; armed = true; updateControls(); }
+});
+$('debug').addEventListener('click', () => { debug = !debug; $('debug').setAttribute('aria-pressed', String(debug)); change(); });
 $('prev').addEventListener('click', () => loadLevel(levelIndex - 1));
 $('next').addEventListener('click', () => loadLevel(levelIndex + 1));
 $('run').addEventListener('click', () => {
-  cancelGesture();
-  if (mode !== 'plan') {
-    previousTrace = round.trace.slice(); round = makeRound(level, bombs);
-    mode = 'plan'; armed = false; recenter();
-  } else {
-    round = makeRound(level, bombs); mode = 'run'; accumulation = 0; lastFrame = performance.now(); recenter();
+  if (mode === 'result' && round.result === 'won') {
+    loadLevel((levelIndex + 1) % LEVELS.length);
+    return;
   }
+  if (mode !== 'plan') {
+    returnToPlanning();
+    return;
+  }
+  cancelGesture();
+  round = makeRound(level, bombs); mode = 'run'; resultStart = null; accumulation = 0; lastFrame = performance.now(); recenter();
   updateControls();
 });
 
@@ -419,7 +473,8 @@ function panMap(e) {
 mapCanvas.addEventListener('pointerdown', e => { mapCanvas.setPointerCapture(e.pointerId); panMap(e); });
 mapCanvas.addEventListener('pointermove', e => { if (mapCanvas.hasPointerCapture(e.pointerId)) panMap(e); });
 // 5. Artwork. Replace these drawing functions to change the visual style.
-const COLORS = {sky: '#e1eee3', grid: '#cdded1', soil: '#aab49b', soilLine: '#91a187', grass: '#587d59', goal: '#479b70', ink: '#29473c', shell: '#e59d60', shellLine: '#a45b40', snail: '#f6d2a0', bomb: '#364842', fuse: '#d46b45'};
+const COLORS = {sky: '#e1eee3', grid: '#cdded1', soil: '#aab49b', soilLine: '#91a187', grass: '#587d59', goal: '#479b70', ink: '#29473c', shell: '#e59d60', shellLine: '#a45b40', snail: '#f6d2a0', bomb: '#364842', thread: '#777b76', fuse: '#d46b45'};
+const EXPLOSION_TICKS = 24;
 function circle(context, x, y, radius, fill, stroke = null) {
   context.beginPath(); context.arc(x, y, radius, 0, Math.PI * 2); context.fillStyle = fill; context.fill();
   if (stroke) { context.strokeStyle = stroke; context.stroke(); }
@@ -428,13 +483,17 @@ function line(context, x1, y1, x2, y2, color, width = 1) {
   context.beginPath(); context.moveTo(x1, y1); context.lineTo(x2, y2); context.strokeStyle = color; context.lineWidth = width; context.stroke();
 }
 function drawTerrain() {
+  const top = camera.y, bottom = camera.y + camera.h / camera.scale;
   for (const r of level.terrain) {
+    if (r.y + r.h < top || r.y > bottom) continue;
     ctx.fillStyle = COLORS.soil; ctx.fillRect(r.x, r.y, r.w, r.h);
     ctx.strokeStyle = COLORS.soilLine; ctx.lineWidth = 1; ctx.strokeRect(r.x, r.y, r.w, r.h);
     ctx.fillStyle = COLORS.grass; ctx.fillRect(r.x, r.y, r.w, 5);
     for (let x = r.x + 12; x < r.x + r.w; x += 32) {
       line(ctx, x, r.y + 3, x + 3, r.y - 3, COLORS.grass, 1.5);
-      for (let y = r.y + 22; y < r.y + r.h; y += 24) line(ctx, x, y, x + 7, y + 3, COLORS.soilLine);
+      // Draw only the visible rows of hatching, even on very tall walls.
+      const firstY = r.y + 22 + Math.max(0, Math.floor((top - r.y - 22) / 24)) * 24;
+      for (let y = firstY; y < Math.min(r.y + r.h, bottom); y += 24) line(ctx, x, y, x + 7, y + 3, COLORS.soilLine);
     }
   }
 }
@@ -461,18 +520,56 @@ function drawSnail(s) {
   }
   ctx.stroke(); ctx.restore();
 }
+function drawFuse(b, remaining, lit) {
+  // A fixed length per tick makes the remaining cord visibly burn down.
+  const length = 4 + remaining * .13;
+  const segments = Math.max(3, Math.ceil(length / 2));
+  let tipX = b.x, tipY = b.y - 9;
+  ctx.save();
+  ctx.beginPath(); ctx.moveTo(tipX, tipY);
+  for (let i = 1; i <= segments; i++) {
+    const distance = length * i / segments;
+    tipX = b.x + Math.sin(distance * .34) * 2.8 + Math.sin(distance * .12) * 2;
+    tipY = b.y - 9 - distance;
+    ctx.lineTo(tipX, tipY);
+  }
+  ctx.lineWidth = 2.2; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = COLORS.thread; ctx.stroke();
+  if (lit) {
+    circle(ctx, tipX, tipY, 5, '#e8a34c55');
+    circle(ctx, tipX, tipY, 2.6, '#d46b45');
+    circle(ctx, tipX, tipY, 1.3, '#ffe4a0');
+  }
+  ctx.restore();
+}
 function drawBomb(b, active, remaining, ghost = false) {
-  if (active || ghost) {
+  if (debug && (active || ghost)) {
     ctx.beginPath(); ctx.arc(b.x, b.y, BLAST_RADIUS, 0, Math.PI * 2);
     ctx.fillStyle = '#d46b450c'; ctx.fill(); ctx.strokeStyle = '#c6543577'; ctx.lineWidth = 1; ctx.setLineDash([5, 7]); ctx.stroke(); ctx.setLineDash([]);
+  }
+  if (active || ghost) {
     line(ctx, b.x - 19, b.y, b.x + 19, b.y, COLORS.fuse); line(ctx, b.x, b.y - 19, b.x, b.y + 19, COLORS.fuse);
   }
   if (ghost) ctx.globalAlpha = .85;
+  drawFuse(b, remaining, mode === 'run' && !ghost);
   circle(ctx, b.x, b.y, 10, COLORS.bomb, '#f8f5e7');
-  line(ctx, b.x + 4, b.y - 8, b.x + 10, b.y - 15, COLORS.fuse, 2); circle(ctx, b.x + 10, b.y - 15, 2.5, '#e8a34c');
   ctx.fillStyle = '#fff8e9'; ctx.font = 'bold 10px system-ui'; ctx.textAlign = 'center'; ctx.fillText(b.id + 1, b.x, b.y + 3.5);
   ctx.font = 'bold 12px system-ui'; ctx.fillStyle = COLORS.ink; ctx.fillText(seconds(remaining), b.x, b.y + 27);
   ctx.globalAlpha = 1;
+}
+function drawExplosion(b, age) {
+  if (age < 0 || age >= EXPLOSION_TICKS) return;
+  const life = age / EXPLOSION_TICKS;
+  ctx.save();
+  // The outer ring shows the full impulse radius from the first frame.
+  ctx.globalAlpha = 1 - life;
+  ctx.lineWidth = 2;
+  circle(ctx, b.x, b.y, BLAST_RADIUS, '#e8a34c35', COLORS.fuse);
+  if (!reducedMotion) {
+    const expansion = Math.min(1, .12 + life * 3);
+    ctx.globalAlpha = (1 - life) * .75;
+    circle(ctx, b.x, b.y, BLAST_RADIUS * expansion, '#efac5470');
+  }
+  ctx.restore();
 }
 function drawTrace(trace, showTime) {
   let label = null;
@@ -485,7 +582,7 @@ function drawTrace(trace, showTime) {
     }
   }
 }
-function drawWorld() {
+function drawWorld(now) {
   ctx.fillStyle = '#d1ded1'; ctx.fillRect(0, 0, camera.w, camera.h);
   ctx.save(); ctx.scale(camera.scale, camera.scale); ctx.translate(-camera.x, -camera.y);
   ctx.fillStyle = COLORS.sky; ctx.fillRect(0, 0, level.width, level.height);
@@ -494,13 +591,12 @@ function drawWorld() {
   drawTerrain(); drawGoal(level.goal);
   drawTrace(mode === 'plan' ? previousTrace : round.trace, mode === 'plan');
   const visibleBombs = mode === 'plan' ? bombs : round.bombs;
+  // Visual effects can finish after the physics freezes at a round result.
+  const effectTick = round.tick + (mode === 'result' ? (resultStart === null ? EXPLOSION_TICKS : (now - resultStart) / TICK_MS) : 0);
   for (const b of visibleBombs) {
     if (b.x === null || (preview && preview.id === b.id)) continue;
     if (!b.fired) drawBomb(b, mode === 'plan' && selected === b.id, mode === 'plan' ? b.fuse : Math.max(0, b.fuse - round.tick));
-    else if (!reducedMotion && round.tick - b.fuse < 22) {
-      const life = (round.tick - b.fuse) / 22;
-      ctx.globalAlpha = 1 - life; circle(ctx, b.x, b.y, 18 + life * BLAST_RADIUS, '#e8a34c40', COLORS.fuse); ctx.globalAlpha = 1;
-    }
+    else drawExplosion(b, effectTick - b.fuse);
   }
   drawSnail(round.snail);
   if (preview) drawBomb(preview, true, bombs[preview.id].fuse, true);
@@ -531,11 +627,14 @@ function frame(now) {
     accumulation += Math.min(120, Math.max(0, now - lastFrame));
     while (accumulation >= TICK_MS && !round.result) { step(round, level); accumulation -= TICK_MS; }
     if (follow) recenter();
-    if (round.result) { mode = 'result'; previousTrace = round.trace.slice(); }
+    if (round.result) { mode = 'result'; resultStart = now; previousTrace = round.trace.slice(); }
     updateControls();
+  } else if (mode === 'result' && resultStart !== null) {
+    if (now - resultStart >= EXPLOSION_TICKS * TICK_MS) resultStart = null;
+    change();
   }
   lastFrame = now;
-  if (dirty) { drawWorld(); drawMap(); dirty = false; }
+  if (dirty) { drawWorld(now); drawMap(); dirty = false; }
   requestAnimationFrame(frame);
 }
 loadLevel(0); requestAnimationFrame(frame);
