@@ -48,10 +48,15 @@ h1 { margin: 0; font: 700 clamp(28px, 4vw, 42px)/1 Georgia, serif; letter-spacin
 .stage-tools { display: flex; flex-shrink: 0; align-items: center; gap: 6px }
 #status, #clock { background: #f9f8f2ee; color: var(--ink); border: 1px solid #b9c9b9; border-radius: 7px; padding: 7px 10px; font-size: .8rem; font-weight: 650 }
 #clock { flex: none; font-variant-numeric: tabular-nums }
-#debug { background: transparent; color: var(--quiet); border: 1px solid var(--line); font-size: .75rem; min-height: 32px; padding: 4px 8px }
+#debug, #share { background: transparent; color: var(--quiet); border: 1px solid var(--line); font-size: .75rem; min-height: 32px; padding: 4px 8px }
 #debug[aria-pressed="true"] { color: var(--accent); background: #f6e5d7; border-color: var(--accent) }
 .controls { padding: 11px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); display: grid; grid-template-columns: minmax(0, 1fr) minmax(230px, .75fr) auto; gap: 12px; align-items: center }
 .section-label { font-size: 11px; color: var(--quiet); font-weight: 800; letter-spacing: .06em; text-transform: uppercase; margin: 0 0 6px }
+.inventory-heading { display: flex; justify-content: space-between; align-items: center; gap: 5px; margin-bottom: 6px }
+.inventory-heading .section-label { margin: 0 }
+#tray-nav { display: flex; align-items: center; gap: 5px; color: var(--quiet); font-size: .72rem; white-space: nowrap }
+#tray-nav[hidden] { display: none }
+#tray-nav button { min-height: 32px; width: 32px; padding: 0 }
 #cards { display: flex; gap: 6px; align-items: stretch; min-width: 0; touch-action: none }
 .card { flex: 1 1 58px; min-width: 0; height: 68px; min-height: 0; padding: 5px 3px; border-radius: 8px; display: flex; flex-direction: column; align-items: center; justify-content: center; white-space: nowrap; gap: 1px; user-select: none; touch-action: none }
 .card strong { font-size: 12px; line-height: 1.2 }
@@ -71,6 +76,12 @@ input[type=range] { width: 100%; min-width: 0; height: 34px; margin: 0; accent-c
 .actions { display: flex; flex-direction: column; gap: 6px; min-width: 135px }
 #run { background: var(--green); color: white; border: 1px solid var(--green); font-size: .95rem; min-height: 46px; white-space: nowrap }
 #clear { font-size: .78rem; min-height: 36px }
+#share-dialog { color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; width: min(520px, calc(100% - 24px)); padding: 20px }
+#share-dialog::backdrop { background: #263d3766 }
+#share-dialog h2 { margin: 0 0 10px; font-size: 1.25rem }
+#share-url { display: block; overflow-wrap: anywhere; max-height: 36vh; overflow-y: auto; user-select: all; -webkit-user-select: all; background: var(--page); border-radius: 6px; padding: 10px; font: .8rem/1.5 ui-monospace, monospace }
+.share-actions { display: flex; justify-content: flex-end; gap: 8px; align-items: center; margin-top: 12px }
+#share-feedback { flex: 1; font-size: .8rem; color: var(--quiet) }
 @media (max-width: 1050px) {
   #cards.many { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px }
   #cards.many .card { height: 48px }
@@ -121,7 +132,7 @@ input[type=range] { width: 100%; min-width: 0; height: 34px; margin: 0; accent-c
       <div class="game-meta">
         <p class="subtitle">Special delivery, by any means necessary.</p>
         <!-- Increment this build number for each commit that changes this file. -->
-        <span class="build">Build 4</span>
+        <span class="build">Build 5</span>
       </div>
     </div>
     <nav class="level-nav" aria-label="Choose level">
@@ -134,9 +145,12 @@ input[type=range] { width: 100%; min-width: 0; height: 34px; margin: 0; accent-c
     <div class="map" id="map-panel"><label for="map">Map <span>Drag to pan</span></label><canvas id="map" aria-label="Level overview and camera position"></canvas></div>
     <div id="victory" class="victory" hidden><div aria-hidden="true">✓</div><h2>Delivered!</h2><p id="victory-detail"></p></div>
   </section>
-  <div class="stage-status"><div id="status" role="status" aria-live="polite"></div><div class="stage-tools"><button id="debug" aria-pressed="false" title="Toggle debug overlays">Debug</button><div id="clock">0.00 s</div></div></div>
+  <div class="stage-status"><div id="status" role="status" aria-live="polite"></div><div class="stage-tools"><button id="share" aria-label="Share level">Share</button><button id="debug" aria-pressed="false" title="Toggle debug overlays">Debug</button><div id="clock">0.00 s</div></div></div>
   <section class="controls" aria-label="Round controls">
-    <div class="inventory"><p class="section-label">Bomb tray · drag to place</p><div id="cards"></div></div>
+    <div class="inventory">
+      <div class="inventory-heading"><p class="section-label">Bomb tray · drag to place</p><div id="tray-nav" hidden><button id="tray-prev" aria-label="Previous bomb cards">‹</button><span id="tray-page"></span><button id="tray-next" aria-label="Next bomb cards">›</button></div></div>
+      <div id="cards"></div>
+    </div>
     <div class="fuse">
       <div class="fuse-heading"><label class="section-label" for="fuse" id="fuse-label">Bomb fuse</label><output id="fuse-value" for="fuse">0.10 s</output></div>
       <div class="fuse-row"><button id="minus" aria-label="Decrease fuse by 0.01 seconds">−</button><input id="fuse" type="range" min="10" max="300" step="1" value="10"><button id="plus" aria-label="Increase fuse by 0.01 seconds">+</button></div>
@@ -145,24 +159,29 @@ input[type=range] { width: 100%; min-width: 0; height: 34px; margin: 0; accent-c
     <div class="actions"><button id="run">▶ Start round</button><button id="clear">Clear bombs</button></div>
   </section>
 </main>
+<dialog id="share-dialog" aria-labelledby="share-title">
+  <h2 id="share-title">Share level</h2>
+  <output id="share-url"></output>
+  <div class="share-actions"><span id="share-feedback" role="status"></span><button id="copy-share">Copy link</button><button id="close-share">Close</button></div>
+</dialog>
 <script>
 'use strict';
 // 1. Level data. Whole world units, with y increasing downwards.
 // JSON-compatible rectangles and spawn objects are independent of art and simulation.
-const LEVELS = [
-  { name: 'First class', hint: 'Put a bomb behind the snail. Reach the green delivery zone.',
+const BUILTIN_LEVELS = [
+  { id: 1, revision: 1, level: { name: 'First class', hint: 'Put a bomb behind the snail. Reach the green delivery zone.',
     width: 780, height: 480, spawn: {x: 188, y: 386},
     goal: {x: 390, y: 338, w: 86, h: 62}, bombs: 1,
-    terrain: [{x: 0, y: 400, w: 780, h: 80}] },
-  { name: 'Over the garden wall',
+    terrain: [{x: 0, y: 400, w: 780, h: 80}] } },
+  { id: 2, revision: 1, level: { name: 'Over the garden wall',
     width: 940, height: 480, spawn: {x: 188, y: 386},
     goal: {x: 500, y: 316, w: 112, h: 84}, bombs: 2,
-    terrain: [{x: 0, y: 400, w: 940, h: 80}, {x: 340, y: 310, w: 65, h: 90}] },
-  { name: 'Air mail',
+    terrain: [{x: 0, y: 400, w: 940, h: 80}, {x: 340, y: 310, w: 65, h: 90}] } },
+  { id: 3, revision: 1, level: { name: 'Air mail',
     width: 1560, height: 640, spawn: {x: 192, y: 446},
     goal: {x: 1370, y: 208, w: 114, h: 102}, bombs: 4,
-    terrain: [{x: 0, y: 460, w: 325, h: 180}, {x: 1270, y: 310, w: 290, h: 330}] },
-  { name: 'Up and over',
+    terrain: [{x: 0, y: 460, w: 325, h: 180}, {x: 1270, y: 310, w: 290, h: 330}] } },
+  { id: 4, revision: 1, level: { name: 'Up and over',
     width: 700, height: 3280, spawn: {x: 200, y: 3166},
     goal: {x: 390, y: 3060, w: 210, h: 120}, bombs: 6, maxFuse: 500,
     terrain: [
@@ -171,8 +190,9 @@ const LEVELS = [
       {x: 600, y: 0, w: 100, h: 3180},
       {x: 0, y: 3180, w: 700, h: 100},
       {x: 100, y: 0, w: 500, h: 40}
-    ] }
+    ] } }
 ];
+const LEVELS = BUILTIN_LEVELS.map(entry => entry.level);
 
 // 2. Simulation. Integer positions in thousandths of a world unit;
 // velocities in thousandths per tick. One tick is exactly 10 ms.
@@ -273,41 +293,352 @@ function step(round, level) {
     if (round.still >= 35 || round.tick >= MAX_TICKS) round.result = 'missed';
   }
 }
-// 3. Planning state. Bomb positions are stored as whole world units.
+// 3. Sharing format. Version 1 uses MSB-first fields, with a CRC-16 at the end.
+// Header: format version (4 bits), packet kind (2), reserved (2), physics version
+// (varuint). Coordinate widths come from the level's dimensions, not fixed limits.
+// Level: dimensions, bomb/rectangle counts, optional-field flags, max fuse and
+// length-prefixed UTF-8 text, then spawn, goal and ordered rectangles.
+// Solution: a built-in ID/revision or an embedded level, then ordered bomb slots.
+// A slot has one placed bit, followed by its coordinates/fuse or an optional
+// override for an unused slot's default fuse. Zero-pad the final byte before CRC.
+// The binary codec is independent of its textual representation.
+const FORMAT_VERSION = 1, PHYSICS_VERSION = 1;
+const PACKET = {level: 0, builtinSolution: 1, customSolution: 2};
+const MAX_DIMENSION = 32767; // Keeps squared fixed-point distances exactly representable.
+const MAX_BOMBS = 255, MAX_RECTANGLES = 4096, MAX_TEXT_BYTES = 4096;
+const MAX_PACKET_BYTES = 49152;
+const MIN_FUSE = 10, fuseLimit = layout => layout.maxFuse ?? 300;
+const defaultFuse = (layout, id) => Math.min(MIN_FUSE + id * 40, fuseLimit(layout));
+const initialPlan = layout => Array.from({length: layout.bombs}, (_, id) =>
+  ({id, x: null, y: null, fuse: defaultFuse(layout, id)}));
+const bitsFor = maximum => Math.ceil(Math.log2(maximum + 1));
+const owns = (object, key) => Object.hasOwn(object, key);
+
+function requireShare(condition, message) {
+  if (!condition) throw new Error(message);
+}
+function integerIn(value, minimum, maximum, label) {
+  requireShare(Number.isInteger(value) && value >= minimum && value <= maximum, `Invalid ${label}`);
+}
+function schemaKeys(object, required, optional = []) {
+  requireShare(object && typeof object === 'object' && !Array.isArray(object), 'Expected a data object');
+  for (const key of required) requireShare(owns(object, key), `Missing ${key}`);
+  for (const key of Object.keys(object)) requireShare(required.includes(key) || optional.includes(key), `Unsupported field: ${key}`);
+}
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
+function utf8(value) {
+  requireShare(typeof value === 'string' && value.length <= MAX_TEXT_BYTES, 'Invalid level text');
+  const bytes = textEncoder.encode(value);
+  requireShare(bytes.length <= MAX_TEXT_BYTES && textDecoder.decode(bytes) === value, 'Invalid or oversized level text');
+  return bytes;
+}
+function validatePoint(point, layout) {
+  schemaKeys(point, ['x', 'y']);
+  integerIn(point.x, 0, layout.width, 'x coordinate');
+  integerIn(point.y, 0, layout.height, 'y coordinate');
+}
+function validateRectangle(rect, layout) {
+  schemaKeys(rect, ['x', 'y', 'w', 'h']);
+  integerIn(rect.x, 0, layout.width - 1, 'rectangle x');
+  integerIn(rect.y, 0, layout.height - 1, 'rectangle y');
+  integerIn(rect.w, 1, layout.width - rect.x, 'rectangle width');
+  integerIn(rect.h, 1, layout.height - rect.y, 'rectangle height');
+}
+function validateLevel(layout) {
+  schemaKeys(layout, ['name', 'width', 'height', 'spawn', 'goal', 'bombs', 'terrain'], ['hint', 'maxFuse']);
+  integerIn(layout.width, 2 * RADIUS / UNIT, MAX_DIMENSION, 'level width');
+  integerIn(layout.height, 2 * RADIUS / UNIT, MAX_DIMENSION, 'level height');
+  integerIn(layout.bombs, 1, MAX_BOMBS, 'bomb budget');
+  if (owns(layout, 'maxFuse')) integerIn(layout.maxFuse, MIN_FUSE, MAX_TICKS, 'maximum fuse');
+  utf8(layout.name);
+  if (owns(layout, 'hint')) utf8(layout.hint);
+  validatePoint(layout.spawn, layout);
+  validateRectangle(layout.goal, layout);
+  requireShare(Array.isArray(layout.terrain) && layout.terrain.length <= MAX_RECTANGLES, 'Invalid terrain count');
+  for (const rect of layout.terrain) validateRectangle(rect, layout);
+}
+function validatePlan(layout, plan) {
+  requireShare(Array.isArray(plan) && plan.length === layout.bombs, 'Wrong number of bomb slots');
+  for (let id = 0; id < plan.length; id++) {
+    const bomb = plan[id];
+    schemaKeys(bomb, ['id', 'x', 'y', 'fuse']);
+    integerIn(bomb.id, id, id, 'bomb slot');
+    integerIn(bomb.fuse, MIN_FUSE, fuseLimit(layout), 'bomb fuse');
+    if (bomb.x === null || bomb.y === null) requireShare(bomb.x === null && bomb.y === null, 'Partially placed bomb');
+    else validatePoint({x: bomb.x, y: bomb.y}, layout);
+  }
+}
+
+class BitWriter {
+  constructor() { this.bytes = []; this.offset = 0; }
+  write(value, bits) {
+    integerIn(bits, 0, 24, 'field width');
+    integerIn(value, 0, 2 ** bits - 1, 'bit field');
+    for (let i = bits - 1; i >= 0; i--) {
+      if ((this.offset & 7) === 0) this.bytes.push(0);
+      this.bytes[this.offset >> 3] |= ((value >>> i) & 1) << (7 - (this.offset & 7));
+      this.offset++;
+    }
+  }
+  varuint(value) {
+    integerIn(value, 0, Number.MAX_SAFE_INTEGER, 'unsigned integer');
+    do {
+      const byte = value % 128;
+      value = Math.floor(value / 128);
+      this.write(byte + (value ? 128 : 0), 8);
+    } while (value);
+  }
+  text(value) {
+    const bytes = utf8(value);
+    this.varuint(bytes.length);
+    for (const byte of bytes) this.write(byte, 8);
+  }
+  finish() { return Uint8Array.from(this.bytes); }
+}
+class BitReader {
+  constructor(bytes) { this.bytes = bytes; this.offset = 0; }
+  read(bits) {
+    integerIn(bits, 0, 24, 'field width');
+    requireShare(this.offset + bits <= this.bytes.length * 8, 'Truncated share code');
+    let value = 0;
+    for (let i = 0; i < bits; i++) {
+      value = value * 2 + ((this.bytes[this.offset >> 3] >>> (7 - (this.offset & 7))) & 1);
+      this.offset++;
+    }
+    return value;
+  }
+  varuint(maximum) {
+    let value = 0;
+    for (let factor = 1; ; factor *= 128) {
+      const byte = this.read(8);
+      value += (byte & 127) * factor;
+      requireShare(value <= maximum, 'Integer exceeds format limit');
+      if (!(byte & 128)) {
+        requireShare(factor === 1 || (byte & 127) !== 0, 'Noncanonical integer');
+        return value;
+      }
+      requireShare(factor * 128 <= maximum, 'Integer exceeds format limit');
+    }
+  }
+  text() {
+    const length = this.varuint(MAX_TEXT_BYTES);
+    const bytes = new Uint8Array(length);
+    for (let i = 0; i < length; i++) bytes[i] = this.read(8);
+    return textDecoder.decode(bytes);
+  }
+  finish() {
+    const remaining = this.bytes.length * 8 - this.offset;
+    requireShare(remaining < 8 && this.read(remaining) === 0, 'Unexpected trailing data');
+  }
+}
+function writeLevel(w, layout) {
+  validateLevel(layout);
+  w.varuint(layout.width); w.varuint(layout.height);
+  w.varuint(layout.bombs); w.varuint(layout.terrain.length);
+  w.write(owns(layout, 'maxFuse') ? 1 : 0, 1);
+  w.write(owns(layout, 'hint') ? 1 : 0, 1);
+  if (owns(layout, 'maxFuse')) w.varuint(layout.maxFuse);
+  w.text(layout.name);
+  if (owns(layout, 'hint')) w.text(layout.hint);
+  const bx = bitsFor(layout.width), by = bitsFor(layout.height);
+  const point = p => { w.write(p.x, bx); w.write(p.y, by); };
+  const rectangle = r => { point(r); w.write(r.w, bx); w.write(r.h, by); };
+  point(layout.spawn); rectangle(layout.goal);
+  for (const rect of layout.terrain) rectangle(rect);
+}
+function readLevel(r) {
+  const width = r.varuint(MAX_DIMENSION), height = r.varuint(MAX_DIMENSION);
+  const bombs = r.varuint(MAX_BOMBS), count = r.varuint(MAX_RECTANGLES);
+  const hasMaxFuse = r.read(1), hasHint = r.read(1);
+  const maxFuse = hasMaxFuse ? r.varuint(MAX_TICKS) : undefined;
+  const name = r.text(), hint = hasHint ? r.text() : undefined;
+  const bx = bitsFor(width), by = bitsFor(height);
+  const point = () => ({x: r.read(bx), y: r.read(by)});
+  const rectangle = () => ({...point(), w: r.read(bx), h: r.read(by)});
+  const layout = {name, width, height, spawn: point(), goal: rectangle(), bombs, terrain: Array.from({length: count}, rectangle)};
+  if (hasMaxFuse) layout.maxFuse = maxFuse;
+  if (hasHint) layout.hint = hint;
+  validateLevel(layout);
+  return layout;
+}
+function writePlan(w, layout, plan) {
+  validatePlan(layout, plan);
+  const bx = bitsFor(layout.width), by = bitsFor(layout.height), bf = bitsFor(fuseLimit(layout) - MIN_FUSE);
+  for (const bomb of plan) {
+    const placed = bomb.x !== null;
+    w.write(placed ? 1 : 0, 1);
+    if (placed) {
+      w.write(bomb.x, bx); w.write(bomb.y, by);
+      w.write(bomb.fuse - MIN_FUSE, bf);
+    } else {
+      // Empty slots normally need only two bits. Preserve edited unused fuses too.
+      const changed = bomb.fuse !== defaultFuse(layout, bomb.id);
+      w.write(changed ? 1 : 0, 1);
+      if (changed) w.write(bomb.fuse - MIN_FUSE, bf);
+    }
+  }
+}
+function readPlan(r, layout) {
+  const bx = bitsFor(layout.width), by = bitsFor(layout.height), bf = bitsFor(fuseLimit(layout) - MIN_FUSE);
+  const plan = initialPlan(layout);
+  for (const bomb of plan) {
+    if (r.read(1)) {
+      bomb.x = r.read(bx); bomb.y = r.read(by);
+      bomb.fuse = MIN_FUSE + r.read(bf);
+    } else if (r.read(1)) {
+      bomb.fuse = MIN_FUSE + r.read(bf);
+      requireShare(bomb.fuse !== defaultFuse(layout, bomb.id), 'Noncanonical empty slot');
+    }
+  }
+  validatePlan(layout, plan);
+  return plan;
+}
+function crc16(bytes) {
+  // CRC-16/CCITT-FALSE: polynomial 0x1021, initial value 0xffff, no final XOR.
+  let crc = 0xffff;
+  for (const byte of bytes) {
+    crc ^= byte << 8;
+    for (let i = 0; i < 8; i++) crc = ((crc << 1) ^ (crc & 0x8000 ? 0x1021 : 0)) & 0xffff;
+  }
+  return crc;
+}
+function encodePacket(kind, body) {
+  const w = new BitWriter();
+  w.write(FORMAT_VERSION, 4); w.write(kind, 2); w.write(0, 2); w.varuint(PHYSICS_VERSION);
+  body(w);
+  const payload = w.finish(), checksum = crc16(payload);
+  const bytes = new Uint8Array(payload.length + 2);
+  bytes.set(payload); bytes.set([checksum >>> 8, checksum & 255], payload.length);
+  return bytes;
+}
+function winningTick(layout, plan) {
+  const simulated = makeRound(layout, plan);
+  while (!simulated.result) step(simulated, layout);
+  requireShare(simulated.result === 'won', 'This bomb plan does not deliver the snail');
+  return simulated.tick;
+}
+function encodeLevel(layout) {
+  return encodePacket(PACKET.level, w => writeLevel(w, layout));
+}
+function encodeSolution(layout, plan, reference = undefined) {
+  validateLevel(layout); validatePlan(layout, plan); winningTick(layout, plan);
+  let builtin = BUILTIN_LEVELS.find(entry => entry.level === layout);
+  if (reference !== undefined) {
+    builtin = reference === null ? undefined : BUILTIN_LEVELS.find(entry => entry.id === reference.id && entry.revision === reference.revision);
+    if (reference !== null) {
+      requireShare(builtin && shareText(encodeLevel(builtin.level)) === shareText(encodeLevel(layout)), 'Built-in level reference does not match the layout');
+    }
+  }
+  return encodePacket(builtin ? PACKET.builtinSolution : PACKET.customSolution, w => {
+    if (builtin) { w.varuint(builtin.id); w.varuint(builtin.revision); }
+    else writeLevel(w, layout);
+    writePlan(w, layout, plan);
+  });
+}
+function decodePacket(bytes) {
+  requireShare(bytes instanceof Uint8Array && bytes.length >= 4 && bytes.length <= MAX_PACKET_BYTES, 'Invalid share packet size');
+  const payload = bytes.subarray(0, -2);
+  requireShare(crc16(payload) === (bytes[bytes.length - 2] << 8 | bytes[bytes.length - 1]), 'Share code checksum mismatch');
+  const r = new BitReader(payload);
+  const formatVersion = r.read(4), kind = r.read(2), reserved = r.read(2);
+  requireShare(formatVersion === FORMAT_VERSION, `Unsupported share format version ${formatVersion}`);
+  requireShare(reserved === 0 && kind !== 3, 'Unsupported share packet kind');
+  const physicsVersion = r.varuint(255);
+  requireShare(physicsVersion === PHYSICS_VERSION, `Unsupported physics version ${physicsVersion}`);
+  let layout, reference = null;
+  if (kind === PACKET.builtinSolution) {
+    const id = r.varuint(65535), revision = r.varuint(65535);
+    const builtin = BUILTIN_LEVELS.find(entry => entry.id === id && entry.revision === revision);
+    requireShare(builtin, 'This built-in level revision is unavailable');
+    layout = structuredClone(builtin.level); reference = {id, revision};
+  } else layout = readLevel(r);
+  const packet = {formatVersion, physicsVersion, kind: kind === PACKET.level ? 'level' : 'solution', level: layout, reference};
+  if (kind !== PACKET.level) packet.bombs = readPlan(r, layout);
+  r.finish();
+  if (packet.bombs) packet.completionTick = winningTick(layout, packet.bombs);
+  return packet;
+}
+function shareText(bytes) {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function shareBytes(text) {
+  requireShare(typeof text === 'string' && text.length <= Math.ceil(MAX_PACKET_BYTES * 4 / 3) && /^[A-Za-z0-9_-]+$/.test(text), 'Invalid share code');
+  const bytes = Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+  requireShare(shareText(bytes) === text, 'Noncanonical share code');
+  return bytes;
+}
+const levelCode = layout => shareText(encodeLevel(layout));
+const solutionCode = (layout, plan, reference) => shareText(encodeSolution(layout, plan, reference));
+function encodeShare(packet) {
+  requireShare(packet.formatVersion === FORMAT_VERSION && packet.physicsVersion === PHYSICS_VERSION, 'Unsupported packet version');
+  if (packet.kind === 'level') return levelCode(packet.level);
+  requireShare(packet.kind === 'solution', 'Unsupported packet kind');
+  return solutionCode(packet.level, packet.bombs, packet.reference);
+}
+// Accept the plain code, query/fragment parameters, or a full copied URL.
+// No DOM or current location is needed to decode a string.
+function decodeShare(input) {
+  requireShare(typeof input === 'string', 'Expected a share code or URL');
+  const text = input.trim();
+  let token = text;
+  if (text.startsWith('#') || text.startsWith('?')) {
+    token = new URLSearchParams(text.slice(1)).get('s');
+  } else if (!/^[A-Za-z0-9_-]+$/.test(text)) {
+    let url;
+    try { url = new URL(text); }
+    catch { throw new Error('Invalid share code or URL'); }
+    token = new URLSearchParams(url.hash.slice(1)).get('s') ?? url.searchParams.get('s');
+  }
+  requireShare(token, 'No share code found');
+  return decodePacket(shareBytes(token));
+}
+
+// 4. Planning state. Bomb positions are stored as whole world units.
 const $ = id => document.getElementById(id);
 const canvas = $('world'), mapCanvas = $('map');
 const ctx = canvas.getContext('2d'), mapCtx = mapCanvas.getContext('2d');
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const coarsePointer = matchMedia('(pointer: coarse)');
 const camera = {x: 0, y: 0, scale: 1, w: 1, h: 1};
+let sessionLevels = [...LEVELS];
 let levelIndex = 0, level, bombs, round, selected = 0, armed = true, mode = 'plan';
+const TRAY_SIZE = 6;
+let trayPage = 0;
 let previousTrace = [], follow = true, dirty = true, preview = null;
 let accumulation = 0, lastFrame = 0, resultStart = null;
 // Debug overlays are opt-in. Future diagnostic drawings can use this flag too.
 let debug = false;
 const change = () => { dirty = true; };
-const maxFuse = () => level.maxFuse ?? 300;
-function loadLevel(index) {
+const maxFuse = () => fuseLimit(level);
+function loadLevel(index, plan = null) {
   cancelGesture();
-  levelIndex = clamp(index, 0, LEVELS.length - 1);
-  level = LEVELS[levelIndex];
-  bombs = Array.from({length: level.bombs}, (_, i) => ({id: i, x: null, y: null, fuse: 10 + i * 40}));
-  selected = 0; armed = true; previousTrace = []; mode = 'plan'; round = makeRound(level, bombs); resultStart = null;
-  $('level-number').textContent = `${levelIndex + 1} / ${LEVELS.length}`;
+  levelIndex = clamp(index, 0, sessionLevels.length - 1);
+  level = sessionLevels[levelIndex];
+  bombs = plan ? structuredClone(plan) : initialPlan(level);
+  selected = 0; trayPage = 0; armed = !plan; previousTrace = []; mode = 'plan'; round = makeRound(level, bombs); resultStart = null;
+  $('level-number').textContent = levelIndex >= LEVELS.length ? 'Custom' : `${levelIndex + 1} / ${sessionLevels.length}`;
   $('level-title').textContent = level.name;
   $('level-hint').textContent = level.hint ?? ''; $('level-hint').hidden = !level.hint;
-  $('prev').disabled = levelIndex === 0; $('next').disabled = levelIndex === LEVELS.length - 1;
+  $('prev').disabled = levelIndex === 0; $('next').disabled = levelIndex === sessionLevels.length - 1;
   $('fuse').max = maxFuse(); $('fuse-max').textContent = seconds(maxFuse());
   $('map-panel').classList.toggle('tall', level.height > level.width * 1.5);
   buildCards(); resize(); recenter(); updateControls();
 }
 function buildCards() {
   const tray = $('cards'); tray.replaceChildren();
-  tray.classList.toggle('many', bombs.length > 4);
+  const visible = bombs.slice(trayPage * TRAY_SIZE, (trayPage + 1) * TRAY_SIZE);
+  const pages = Math.ceil(bombs.length / TRAY_SIZE);
+  tray.classList.toggle('many', visible.length > 4);
+  $('tray-nav').hidden = pages <= 1;
+  $('tray-prev').disabled = trayPage === 0; $('tray-next').disabled = trayPage === pages - 1;
+  $('tray-page').textContent = `${trayPage + 1}/${pages}`;
   const center = document.createElement('button'); center.className = 'card';
   center.innerHTML = '<span class="icon">⌖</span><strong>Snail</strong><small>Recenter</small>';
   center.addEventListener('click', () => { armed = false; recenter(); updateControls(); }); tray.append(center);
-  for (const bomb of bombs) {
+  for (const bomb of visible) {
     const card = document.createElement('button'); card.className = 'card'; card.dataset.bomb = bomb.id;
     card.innerHTML = `<span class="icon">●</span><strong>Bomb ${bomb.id + 1}</strong><small></small>`;
     card.addEventListener('pointerdown', e => startCard(e, bomb.id));
@@ -316,11 +647,15 @@ function buildCards() {
   }
 }
 function selectBomb(id, place = false) {
-  selected = id; armed = place; updateControls();
+  selected = id; armed = place;
+  const page = Math.floor(id / TRAY_SIZE);
+  if (page !== trayPage) { trayPage = page; buildCards(); }
+  updateControls();
 }
 function updateControls() {
   const planning = mode === 'plan', bomb = bombs[selected];
   const won = mode === 'result' && round.result === 'won';
+  const label = levelIndex >= LEVELS.length ? 'Custom level' : `Level ${levelIndex + 1}`;
   for (const card of $('cards').querySelectorAll('[data-bomb]')) {
     const b = bombs[Number(card.dataset.bomb)];
     const runtimeBomb = round.bombs.find(other => other.id === b.id);
@@ -336,19 +671,22 @@ function updateControls() {
   $('fuse').disabled = !planning; $('minus').disabled = !planning || bomb.fuse <= 10; $('plus').disabled = !planning || bomb.fuse >= maxFuse();
   $('remove').disabled = !planning || bomb.x === null;
   $('run').disabled = planning && !bombs.some(b => b.x !== null);
-  $('run').textContent = won ? (levelIndex === LEVELS.length - 1 ? '↺ Replay solution' : 'Next level →') :
+  $('run').textContent = won ? (levelIndex === sessionLevels.length - 1 ? '↺ Replay solution' : 'Next level →') :
     mode === 'run' ? '■ Stop round' : mode === 'result' ? '↺ Try again' : '▶ Start round';
   $('clear').textContent = won ? 'Edit solution' : 'Clear bombs';
   $('clear').disabled = !won && (!planning || !bombs.some(b => b.x !== null));
+  $('share').disabled = mode === 'run';
+  $('share').setAttribute('aria-label', won ? 'Share solution' : 'Share level');
+  $('share').title = won ? 'Share solution' : 'Share level';
   $('victory').hidden = !won;
   if (won) {
     const count = round.bombs.filter(b => b.fired).length;
-    $('victory-detail').textContent = `Level ${levelIndex + 1} complete · ${count} bomb${count === 1 ? '' : 's'} fired · ${seconds(round.tick)}`;
+    $('victory-detail').textContent = `${label} complete · ${count} bomb${count === 1 ? '' : 's'} fired · ${seconds(round.tick)}`;
   }
   canvas.classList.toggle('armed', planning && armed);
   let message = armed ? (coarsePointer.matches ? 'Aim above your finger · two fingers to pan' : 'Click to place · right-drag to pan') : 'Drag bombs to move them · drag empty space to pan';
   if (mode === 'run') message = 'Delivery in progress…';
-  if (mode === 'result') message = {won: `Delivered! Level ${levelIndex + 1} complete.`, fell: 'Lost in transit. Adjust the bombs and try again.', missed: 'Delivery missed. Adjust the bombs and try again.'}[round.result];
+  if (mode === 'result') message = {won: `Delivered! ${label} complete.`, fell: 'Lost in transit. Adjust the bombs and try again.', missed: 'Delivery missed. Adjust the bombs and try again.'}[round.result];
   if ($('status').textContent !== message) $('status').textContent = message;
   $('clock').textContent = seconds(round.tick);
   change();
@@ -364,6 +702,14 @@ function startRound() {
   round = makeRound(level, bombs); mode = 'run'; resultStart = null; accumulation = 0; lastFrame = performance.now(); recenter();
   updateControls();
 }
+function changeTrayPage(direction) {
+  cancelGesture();
+  trayPage = clamp(trayPage + direction, 0, Math.ceil(bombs.length / TRAY_SIZE) - 1);
+  selected = trayPage * TRAY_SIZE; armed = false;
+  buildCards(); updateControls();
+}
+$('tray-prev').addEventListener('click', () => changeTrayPage(-1));
+$('tray-next').addEventListener('click', () => changeTrayPage(1));
 $('fuse').addEventListener('input', e => setFuse(Number(e.target.value)));
 $('minus').addEventListener('click', () => setFuse(bombs[selected].fuse - 1));
 $('plus').addEventListener('click', () => setFuse(bombs[selected].fuse + 1));
@@ -377,7 +723,7 @@ $('prev').addEventListener('click', () => loadLevel(levelIndex - 1));
 $('next').addEventListener('click', () => loadLevel(levelIndex + 1));
 $('run').addEventListener('click', () => {
   if (mode === 'result' && round.result === 'won') {
-    if (levelIndex === LEVELS.length - 1) startRound();
+    if (levelIndex === sessionLevels.length - 1) startRound();
     else loadLevel(levelIndex + 1);
     return;
   }
@@ -388,7 +734,69 @@ $('run').addEventListener('click', () => {
   startRound();
 });
 
-// 4. Camera and pointer input. Pointer capture keeps a drag active outside the tray.
+function makeShareLink(code) {
+  const url = new URL(location.href);
+  url.searchParams.delete('s');
+  url.hash = new URLSearchParams({s: code}).toString();
+  return url.href;
+}
+function openShare(input) {
+  const packet = decodeShare(input);
+  sessionLevels = [...LEVELS];
+  if (packet.reference) {
+    const index = BUILTIN_LEVELS.findIndex(entry => entry.id === packet.reference.id);
+    loadLevel(index, packet.bombs);
+  } else {
+    sessionLevels.push(packet.level);
+    loadLevel(sessionLevels.length - 1, packet.bombs);
+  }
+  $('status').textContent = packet.kind === 'solution' ? 'Shared solution loaded · start round to replay' : 'Shared level loaded';
+  return packet;
+}
+function openShareFromLocation() {
+  const token = new URLSearchParams(location.hash.slice(1)).get('s') ?? new URLSearchParams(location.search).get('s');
+  if (token === null) return;
+  try { openShare(token); }
+  catch (error) { $('status').textContent = `Cannot open share: ${error.message}`; }
+}
+$('share').addEventListener('click', () => {
+  try {
+    const won = mode === 'result' && round.result === 'won';
+    const code = won ? solutionCode(level, bombs) : levelCode(level);
+    $('share-title').textContent = won ? 'Share solution' : 'Share level';
+    $('share-url').textContent = makeShareLink(code);
+    $('share-feedback').textContent = '';
+    $('share-dialog').showModal();
+  } catch (error) {
+    $('status').textContent = `Cannot share: ${error.message}`;
+  }
+});
+$('copy-share').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText($('share-url').textContent);
+    $('share-feedback').textContent = 'Copied!';
+  } catch {
+    $('share-feedback').textContent = 'Select the link to copy it.';
+  }
+});
+$('close-share').addEventListener('click', () => $('share-dialog').close());
+
+// The same string APIs can be called from a future editor, paste field or scanner.
+window.snailMail = Object.freeze({
+  encodeLevel: (layout = level) => levelCode(layout),
+  encodeSolution: (layout = level, plan = bombs, reference) => solutionCode(layout, plan, reference),
+  encode: encodeShare,
+  decode: decodeShare,
+  binary: Object.freeze({encodeLevel, encodeSolution, decodePacket}),
+  open: openShare,
+  level: () => structuredClone(level),
+  bombs: () => structuredClone(bombs),
+  createPlan: layout => { validateLevel(layout); return initialPlan(layout); },
+  levelLink: (layout = level) => makeShareLink(levelCode(layout)),
+  solutionLink: (layout = level, plan = bombs) => makeShareLink(solutionCode(layout, plan))
+});
+
+// 5. Camera and pointer input. Pointer capture keeps a drag active outside the tray.
 function limitCamera() {
   const visibleW = camera.w / camera.scale, visibleH = camera.h / camera.scale;
   camera.x = visibleW > level.width ? (level.width - visibleW) / 2 : clamp(camera.x, 0, level.width - visibleW);
@@ -508,7 +916,7 @@ function panMap(e) {
 }
 mapCanvas.addEventListener('pointerdown', e => { mapCanvas.setPointerCapture(e.pointerId); panMap(e); });
 mapCanvas.addEventListener('pointermove', e => { if (mapCanvas.hasPointerCapture(e.pointerId)) panMap(e); });
-// 5. Artwork. Replace these drawing functions to change the visual style.
+// 6. Artwork. Replace these drawing functions to change the visual style.
 const COLORS = {sky: '#e1eee3', grid: '#cdded1', soil: '#aab49b', soilLine: '#91a187', grass: '#587d59', goal: '#479b70', ink: '#29473c', shell: '#e59d60', shellLine: '#a45b40', snail: '#f6d2a0', bomb: '#364842', thread: '#777b76', fuse: '#d46b45'};
 const EXPLOSION_TICKS = 24;
 function circle(context, x, y, radius, fill, stroke = null) {
@@ -721,7 +1129,7 @@ function drawMap() {
   mapCtx.restore();
 }
 
-// 6. The animation loop consumes fixed ticks; drawing is skipped when idle.
+// 7. The animation loop consumes fixed ticks; drawing is skipped when idle.
 function frame(now) {
   if (mode === 'run') {
     accumulation += Math.min(120, Math.max(0, now - lastFrame));
@@ -737,7 +1145,9 @@ function frame(now) {
   if (dirty) { drawWorld(now); drawMap(); dirty = false; }
   requestAnimationFrame(frame);
 }
-loadLevel(0); requestAnimationFrame(frame);
+loadLevel(0); openShareFromLocation();
+window.addEventListener('hashchange', openShareFromLocation);
+requestAnimationFrame(frame);
 </script>
 </body>
 </html>
