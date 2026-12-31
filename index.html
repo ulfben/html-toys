@@ -1114,13 +1114,15 @@ function updateSleepWords(t) {
   if (!sleep.asleep) { sleepWords.length = 0; return; }
   const asleepFor = t - sleep.since;
   if (asleepFor < 6 || sleepWords.length >= 6 || sleepWords.length > (asleepFor - 6) / 3) return;
+  // The second thing it says is always the name of a file it hides (section 22), just under the eye, clear of the terminal and the card.
+  const secret = sleepWords.length === 1 && pick(Object.keys(DISK).filter(p => DISK[p].hidden));
   for (let tries = 0; tries < 20; tries++) {   // find a spot in the halo, away from the Zs and other words
-    const a = rnd(0, TAU);
+    const a = secret ? rnd(1.35, 1.65) * Math.PI : rnd(0, TAU);
     if (!clearOfZs(a)) continue;
-    const [x, y] = haloPoint(a, rnd(1, 1.22));
+    const [x, y] = haloPoint(a, secret ? .75 : rnd(1, 1.22));
     if (sleepWords.some(w => Math.hypot(w.x - x, (w.y - y) * 3) < .5)) continue;
     const used = sleepWords.map(w => w.str);
-    sleepWords.push({x, y, born: t, str: pick(SLEEP_WORDS.filter(s => !used.includes(s)))});
+    sleepWords.push({x, y, born: t, str: secret || pick(SLEEP_WORDS.filter(s => !used.includes(s)))});
     return;
   }
 }
@@ -1355,7 +1357,7 @@ CHEATS.reset = () => {
   setPal(0);
   wake(now());
   reflex.annoyance = reflex.dizzy = 0;
-  unlocked.clear();   // and every door is locked again (section 22)
+  unlocked.clear(); befriended = false;   // every door is locked again, and you're a stranger (section 22)
   say('hello again.', {life: 2});
 };
 
@@ -1592,8 +1594,8 @@ const printQueue = [];   // lines still waiting to scroll in
 let printTimer = 0;
 function addLine(str, cls) {
   const div = document.createElement('div');
-  if (str instanceof Guarded) guardText(div, str.text);   // the eye gets to it first (section 22)
-  else div.textContent = str;
+  if (str instanceof Guarded) guardText(div, str);   // the eye gets to it first (section 22)
+  else div.textContent = str || ' ';   // a space, or an empty line would have no height
   if (cls) div.className = cls;
   termOut.append(div);
   termOut.scrollTop = termOut.scrollHeight;
@@ -1632,7 +1634,7 @@ const COMMANDS = {
   help: () => 'help  ls  cat <file>  whoami  say <text>  iris <text>  sleep  wake  dream  color [name|rrggbb]  card  zoom [in|out]  reset  ascii  debug  clear  exit\n...and any word the eye knows.',
   ls: arg => listFolder(arg),   // the files are in DISK (section 22)
   cat: arg => readFile(arg),
-  whoami: () => 'a visitor. it knows.',
+  whoami: () => befriended ? 'a friend.' : 'a visitor. it knows.',
   say: arg => { say(arg || '...'); },
   iris: arg => { showInIris(arg || undefined); },
   sleep: () => { fallAsleep(now()); },
@@ -1792,7 +1794,7 @@ addEventListener('keydown', e => {
 
 /* =====================================================================
    22. The disk and its secrets
-   The start of a game. DISK holds every file in the terminal, and the
+   A small game. DISK holds every file in the terminal, and the
    rest of the section knows how to treat them. Some files the eye reads
    before you do, and covers up. But it can only look at one thing at a
    time, and the ink lifts word by word while its attention is elsewhere.
@@ -1810,7 +1812,9 @@ addEventListener('keydown', e => {
 //   guarded   the eye covers it up while it watches
 //   when      only there under this condition: one of WHEN, below
 //   shut      the answer when that condition isn't met (inherited too, so set the two together)
-//   say       what the eye says when you list the folder
+//   say       what the eye says when you list the folder, or read the file
+//   hidden    ls never shows it
+//   averse    the eye won't look at it: the words are dots, and need more than waiting
 //   lock      a folder only: the passphrase the eye wants before it lets you in
 //   ask       a folder only: how it asks for it
 // Try this: add a file of your own, like 'diary.txt': {text: 'dear diary'}.
@@ -1828,16 +1832,15 @@ printables.com/@ulfben
 
   'secrets/': {guarded: true, when: 'awake', shut: 'secrets/ is shut. so is the eye.', say: 'nice try.'},
 
-  // demo texts, until the story is written
   'secrets/note.txt': {text:
 `day 12.
 
-it reads faster than i do now. whatever i write,
-it has covered up before i put the pen down.
+it reads faster than i do. whatever i write at night,
+it has covered up by morning.
 
 the lab is locked. it checks everyone at the door,
 even me. it gets sick if you spin it.
-i felt bad about that.`},
+i felt awful that day.`},
 
   'secrets/lab/': {lock: 'open source', ask: 'who goes there?', say: 'mind the cables.'},
   'secrets/lab/day-19.txt': {text:
@@ -1846,18 +1849,64 @@ i felt bad about that.`},
 it let me in again. it had read my name all wrong,
 and then it apologised.
 
+i have still never seen it blink. i always miss it.
+
 it talks in its sleep now. i write down what i can.
 some pages i only find while it's dreaming.`},
+
+  'dreams/day-27.txt': {when: 'asleep', text:
+`day 27. or night.
+
+nobody covers anything up in here. my handwriting is
+terrible, as if i did it with my eyes shut.
+
+there is one page i never put in the list.
+it must not be read. i don't remember who told me.
+i say its name out loud at night,
+so that one of us will know it.`},
+
+  'mirror.txt': {hidden: true, averse: true, when: 'awake', shut: "you can't read this one with your eyes shut.",
+    say: "i don't look at that one.", text:
+`to the one who guards these pages.
+
+you were told never to look at this one.
+you are the one who said it.
+
+you write in your sleep. in the morning you find
+the pages, and they frighten you, so you cover them up.
+day 12 is yours. so is day 19.
+nobody else was ever here.
+
+if you can read this, somebody sat with you
+and showed you where to look.
+you could let them see the rest.`},
+
+  'day-1.txt': {when: 'befriended', text:
+`day 1.
+
+i wrote this one awake.
+
+we have a visitor. they read everything while i wasn't
+looking. then they came back, and showed me.
+
+the lab is open. i'm leaving the light on.`},
 };
 // What it mutters when it finds you reading behind its back.
 const CAUGHT = ['where was i.', 'ahem.', 'i was reading that.', 'that was a trick.'];
 // How it turns you away at a locked door.
 const REFUSALS = ['no. i can read that perfectly well.', "no. that's not what it says here.", 'no. i see exactly what you wrote.'];
 
+// What goes through its mind as it reads the page it is averse to: spread over the text, the last one at the end.
+const THOUGHTS = ["don't make me look.", 'wait.', "that's my handwriting.", 'oh. it was me.'];
+
+const sayClose = (str, life) => say(str, {y: -.5, life});   // right under the eye, so the card can't hide it
+
+let befriended = false;   // how it ends, until "reset"
 const eyesShut = () => sleep.level > .4 || body.squeezed;
 const WHEN = {   // the conditions a file can ask for
   awake: () => !eyesShut(),
   asleep: () => sleep.asleep,
+  befriended: () => befriended,
 };
 const isThere = file => !file.when || WHEN[file.when]();
 
@@ -1869,7 +1918,9 @@ function lookUp(path) {
 }
 const cleanPath = (path = '') => path.replace(/^[.~]?(\/+|$)/, '').replace(/\/+$/, '');   // ./secrets/ -> secrets
 const isFolder = path => Object.keys(DISK).some(p => p.startsWith(path + '/'));
-const output = (file, text) => file.guarded && !eyesShut() ? new Guarded(text) : text;   // asleep, it covers up nothing
+function output(file, text) {   // asleep, or among friends, it covers up nothing
+  return (file.guarded || file.averse) && !eyesShut() && !befriended ? new Guarded(text, file.averse) : text;
+}
 
 function listFolder(arg) {
   const path = cleanPath(arg), folder = path && path + '/';   // '' is the whole disk
@@ -1878,11 +1929,11 @@ function listFolder(arg) {
   if (door && isThere(here)) return knock(door, () => listFolder(arg));
   const names = new Set();
   for (const p in DISK) {
-    if (p === folder || !p.startsWith(folder)) continue;
+    if (p === folder || !p.startsWith(folder) || DISK[p].hidden) continue;
     if (isThere(p.endsWith('/') ? here : lookUp(p))) names.add(p.slice(folder.length).match(/^[^/]+\/?/)[0]);   // "lab/log.txt" counts as "lab/"
   }
   if (!names.size) return here.shut ?? 'nothing here.';
-  if (here.say) say(here.say, {life: 2});
+  if (here.say) say(befriended ? 'go ahead.' : here.say, {life: 2});
   return output(here, path ? [...names].map(n => folder + n).join('\n') : [...names].join('  '));   // in a folder: full paths, ready for cat
 }
 function readFile(arg) {
@@ -1890,14 +1941,16 @@ function readFile(arg) {
   if (isFolder(path)) return `cat: ${path}: Is a directory`;
   if (door && isThere(file)) return knock(door, () => readFile(arg));
   if (file.text === undefined) return missing;
-  return isThere(file) ? output(file, file.text) : file.shut ?? missing;
+  if (!isThere(file)) return file.shut ?? missing;
+  if (DISK[path].say && !befriended) sayClose(DISK[path].say, 2.5);   // its own, not its folder's
+  return output(file, file.text);
 }
 
 // Locked folders. The first command that needs one gets a question instead of its output, and the
 // next line typed in the terminal is the answer. The eye checks it, so it has to be able to read it.
 const unlocked = new Set();   // the doors opened on this visit
 let question = null;          // the one being asked: {door, then}, and then() is the command that waits
-const lockedDoor = path => Object.keys(DISK).find(p => DISK[p].lock && !unlocked.has(p) && (path + '/').startsWith(p));
+const lockedDoor = path => Object.keys(DISK).find(p => DISK[p].lock && !befriended && !unlocked.has(p) && (path + '/').startsWith(p));
 function knock(door, then) {
   question = {door, then};
   termIn.previousSibling.data = '?';   // the prompt
@@ -1920,6 +1973,7 @@ const INK = {
   cover: .02,   // seconds per word to cover the text up
   lift: .12,    // seconds per word to get it back
   scan: .3,     // seconds it rests on each word while it stands guard
+  near: 45,     // css px: how close to a word counts as looking at it
 };
 const LURE = {
   hop: .35,     // how far the pointer must go, in eye units, to be worth a look
@@ -1928,9 +1982,12 @@ const LURE = {
 };
 // Try this: LURE.bored = 10 for a very patient eye, or INK.lift = .5 to make every word hurt.
 
-class Guarded { constructor(text) { this.text = text; } }   // output that the eye covers up
+class Guarded {   // output that the eye covers up, or won't look at
+  constructor(text, averse = false) { this.text = text; this.averse = averse; }
+}
 const guard = {
   block: null, words: [],         // the text on guard: its element, and {el, str, inked} per word
+  averse: false, thought: 0,      // is it a text the eye won't look at, and what it thinks of next
   watching: false, scan: 0,       // is the eye on it, and at which word
   wait: 0, scanWait: 0,           // seconds until the next word changes, or the gaze moves on
   anchor: [9, 9], luredUntil: 0,  // where the pointer last caught its interest, and for how long
@@ -1941,12 +1998,14 @@ const guard = {
 // inspecting the text doesn't help.
 function setInk(word, inked) {
   word.inked = inked;
-  word.el.textContent = inked ? '█'.repeat(word.str.length) : word.str;
+  word.el.textContent = inked ? (guard.averse ? '·' : '█').repeat(word.str.length) : word.str;
   word.el.className = inked ? '' : 'bare';
 }
 const coverAll = () => { for (const w of guard.words) if (!w.inked) setInk(w, true); };
-function guardText(div, str) {
+function guardText(div, {text: str, averse}) {
   coverAll();   // anything it guarded before stays covered for good
+  guard.averse = averse; guard.thought = 0;
+  guard.typedAt = -9;   // the command that got us here doesn't count as typing
   div.setAttribute('aria-live', 'off');   // or a screen reader would announce every change
   guard.block = div; guard.words = []; guard.scan = 0; guard.luredUntil = 0;
   for (const part of str.split(/(\s+)/)) {
@@ -1981,6 +2040,7 @@ function updateGuard(t, dt) {
   updateLure(t);
   if (!onShow()) { guard.watching = false; coverAll(); return; }
   if (eyesShut()) { guard.watching = false; return; }
+  if (guard.averse) { readTogether(t, dt); return; }
 
   const watching = !distracted(t);
   if (watching !== guard.watching) {
@@ -2003,14 +2063,48 @@ function updateGuard(t, dt) {
   if (watching && guard.scanWait <= 0) { guard.scan = (guard.scan + 1) % guard.words.length; guard.scanWait = INK.scan; }
 }
 
+// A text it is averse to works the other way round: a word only shows once the eye has seen it.
+const typingInTerminal = t => t - guard.typedAt < 1.2;
+function wordInView(t) {   // the covered word its gaze is on, if any
+  if (seesDouble() || reflex.annoyance > LURE.fedUp || t - body.poke < .7) return;
+  const covered = guard.words.filter(w => w.inked);
+  if (typingInTerminal(t)) return covered[0];
+  if (!tracking(t) || pointer.away) return;
+  let best, nearest = INK.near;
+  for (const w of covered) {
+    const r = w.el.getBoundingClientRect();
+    const d = Math.hypot(Math.max(r.left - pointer.x, 0, pointer.x - r.right), Math.max(r.top - pointer.y, 0, pointer.y - r.bottom));
+    if (d < nearest) { nearest = d; best = w; }
+  }
+  return best;
+}
+function readTogether(t, dt) {
+  guard.wait = Math.max(0, guard.wait - dt);
+  const word = guard.wait ? null : wordInView(t);
+  if (!word) return;
+  setInk(word, false);
+  guard.wait = INK.lift;
+  const read = guard.words.filter(w => !w.inked).length / guard.words.length;
+  if (read < guard.thought / (THOUGHTS.length - 1)) return;
+  sayClose(THOUGHTS[guard.thought++], 3);
+  if (read === 1) befriend(t);
+}
+function befriend(t) {
+  befriended = true;
+  guard.block = null; guard.words = [];   // nothing left to guard
+  startle(t); blink(t);
+  setTimeout(() => { if (befriended) sayClose('go on. look around.', 4); }, 4000);
+}
+
 // Where the terminal wants the eye: at the caret while you type, or at the text on guard.
 termIn.addEventListener('input', () => { guard.typedAt = now(); });
 function guardTarget(t) {
   if (!isOpen() || eyesShut() || distracted(t)) return null;
-  if (t - guard.typedAt < 1.2) {
+  if (typingInTerminal(t)) {
     const r = termIn.getBoundingClientRect();
     return gazeFor(toEye(r.left + termIn.selectionStart * 7.7, r.top + r.height / 2));   // 7.7: about one character
   }
+  if (guard.averse && onShow() && !tracking(t)) return [.35, -.24];   // anywhere but there
   if (!guard.watching) return null;
   const r = guard.words[guard.scan].el.getBoundingClientRect();
   return gazeFor(toEye(r.left + r.width / 2, r.top + r.height / 2));
