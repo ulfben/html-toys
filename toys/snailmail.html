@@ -29,6 +29,7 @@
   font: 15px/1.35 system-ui, sans-serif;
 }
 * { box-sizing: border-box }
+[hidden] { display: none !important }
 html, body { margin: 0; height: 100%; overflow: hidden }
 body { background: var(--page); color: var(--ink); overscroll-behavior: none }
 button, input { font: inherit; color: inherit }
@@ -36,80 +37,85 @@ button { cursor: pointer; touch-action: manipulation; background: var(--panel); 
 button:hover:not(:disabled) { border-color: var(--green) }
 button:disabled { opacity: .46; cursor: default }
 button:focus-visible, input:focus-visible { outline: 2px solid var(--green); outline-offset: 3px }
-main { height: 100%; height: 100dvh; max-width: 1440px; margin: auto; padding: 16px 24px max(16px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 12px }
-header { position: absolute; inset: 12px 12px auto; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 7px; pointer-events: none; z-index: 2 }
-h1 { margin: 0; font: 700 clamp(24px, 3.2vw, 36px)/1 Georgia, serif; letter-spacing: -.05em; white-space: nowrap }
-.game-meta { display: flex; align-items: baseline; gap: 8px; min-width: 0; color: var(--ink) }
+main { height: 100%; height: 100dvh; max-width: 1440px; margin: auto; padding: max(10px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); display: flex; flex-direction: column; gap: 8px }
+header { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; min-height: 44px; position: relative; z-index: 2 }
+h1 { margin: 0; font: 700 clamp(24px, 3vw, 32px)/1 Georgia, serif; letter-spacing: -.05em; white-space: nowrap }
 .build { color: var(--quiet); font-size: .72rem; white-space: nowrap; font-variant-numeric: tabular-nums }
-.level-nav { grid-column: 1/-1; justify-self: center; display: flex; align-items: center; gap: 8px; width: min(100%, 560px); border: 1px solid #c9cbbd; border-radius: 999px; background: #f9f8f2f2; box-shadow: 0 2px 6px #263d3715 }
-.level-nav button { display: grid; place-items: center; width: 38px; min-height: 34px; padding: 0; flex: none; background: transparent; border: 0; border-radius: 999px; pointer-events: auto }
+.level-nav { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; height: 44px; border: 1px solid #c9cbbd; border-radius: 10px; background: var(--panel) }
+.level-nav button { display: grid; place-items: center; width: 40px; min-height: 42px; padding: 0; flex: none; background: transparent; border: 0; border-radius: 9px }
 .level-nav button svg { width: 20px; height: 20px }
 .level-nav button:hover:not(:disabled) { background: #dcebe1 }
-.level-heading { display: flex; justify-content: center; align-items: baseline; gap: 12px; min-width: 0; flex: 1 }
-#level-number { font-weight: 750; font-variant-numeric: tabular-nums; min-width: 54px; text-align: center }
-#level-title { margin: 0; font: 700 clamp(16px, 2.4vw, 22px)/1.2 Georgia, serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-#level-hint { grid-column: 1/-1; margin: 0; padding: 0 4px; max-width: calc(100% - 200px); color: #426355; font-size: .85rem }
-.stage { --map-top: 103px; min-height: 0; flex: 1; position: relative; border: 1px solid #bbc6b8; border-radius: 12px; overflow: hidden; background: #dcebe1; isolation: isolate }
+.level-heading { display: flex; justify-content: center; align-items: center; gap: 10px; min-width: 0; flex: 1 }
+#level-number { font-weight: 750; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--quiet); flex: none }
+#level-title { margin: 0; font: 700 clamp(15px, 2.2vw, 21px)/1.2 Georgia, serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+#level-hint { margin: 0; padding: 0 4px; color: #426355; font-size: .8rem; flex: none }
+.stage { min-height: 0; flex: 1 1 auto; position: relative; border: 1px solid #bbc6b8; border-radius: 12px; overflow: hidden; background: #dcebe1; isolation: isolate }
 #world { width: 100%; height: 100%; display: block; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab }
 #world.armed { cursor: crosshair }
-.map { position: absolute; top: var(--map-top); right: 12px; background: #f9f8f2ed; border: 1px solid #aebfb3; border-radius: 11px; padding: 7px; width: 188px; box-shadow: 0 3px 8px #263d3717 }
-.map label { display: flex; justify-content: space-between; align-items: center; color: var(--quiet); font-size: 11px; font-weight: 700; margin-bottom: 4px }
-#map { display: block; width: 100%; height: 66px; border-radius: 4px; background: #e0ebe0; touch-action: none; cursor: crosshair }
-#recenter { position: absolute; right: -5px; bottom: -16px; display: grid; place-items: center; width: 36px; min-height: 36px; padding: 0; border-radius: 50%; color: var(--green); box-shadow: 0 2px 6px #263d3726 }
-#recenter svg { width: 22px; height: 22px }
+#map-panel { grid-column: 1/-1; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: stretch }
+.map-view { min-width: 0; display: flex; flex-direction: column; gap: 5px }
+.map-view label { display: flex; justify-content: space-between; gap: 5px; color: var(--quiet); font-size: .75rem; font-weight: 700 }
+#map { display: block; width: 100%; height: clamp(100px, 20dvh, 156px); border: 1px solid #bbcfbd; border-radius: 7px; background: #e0ebe0; touch-action: none; cursor: crosshair }
+#map-panel.tall #map { height: clamp(128px, 25dvh, 210px) }
+.map-actions { display: flex; flex-direction: column; justify-content: center; gap: 6px }
+#recenter { display: flex; align-items: center; justify-content: center; gap: 5px; color: var(--green) }
+#recenter svg { width: 20px; height: 20px; flex: none }
 #tutorial-ghost { position: fixed; z-index: 4; width: 30px; height: 30px; transform: translate(-50%, -63.33%); pointer-events: none }
 #tutorial-ghost[hidden] { display: none }
-.map.tall { width: 108px; height: min(240px, max(66px, calc(100% - var(--map-top) - 48px))); display: flex; flex-direction: column }
-.map.tall label { flex-wrap: wrap }
-.map.tall #map { flex: 1; min-height: 0; height: auto }
-.victory { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(320px, calc(100% - 40px)); padding: 18px 22px; background: #f9f8f2f5; color: var(--green); border: 2px solid var(--green); border-radius: 16px; text-align: center; box-shadow: 0 8px 26px #263d3733; pointer-events: none }
-.victory [aria-hidden] { font-size: 30px; line-height: 1 }
-.victory h2 { font: 700 clamp(32px, 5vw, 48px)/1 Georgia, serif; margin: 4px 0 8px; letter-spacing: -.05em }
-.victory p { color: var(--quiet); margin: 0; font-size: .85rem; font-weight: 650 }
-.stage-status { position: absolute; inset: auto 10px 10px; display: flex; justify-content: space-between; align-items: flex-end; gap: 6px; pointer-events: none }
-.stage-tools { display: flex; align-items: center; gap: 6px; pointer-events: auto }
-#status, #clock { background: #f9f8f2ee; color: var(--ink); border: 1px solid #b9c9b9; border-radius: 7px; padding: 7px 10px; font-size: .8rem; font-weight: 650 }
-#clock { flex: none; font-variant-numeric: tabular-nums }
-#share, #open-code, #more-tools summary { display: grid; place-items: center; width: 42px; height: 38px; min-height: 0; padding: 0; border: 1px solid #c9cbbd; border-radius: 999px; background: var(--panel); color: var(--green); box-shadow: 0 2px 6px #263d371f; cursor: pointer }
-#share:hover, #open-code:hover, #more-tools summary:hover { background: #dcebe1; border-color: var(--green) }
-.stage-tools svg { width: 22px; height: 22px }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0 }
+.stage-tools { display: flex; flex: none; align-items: center; gap: 6px }
+#toggle-map, #more-tools summary { display: grid; place-items: center; width: 44px; height: 44px; min-height: 0; padding: 0; border: 1px solid #c9cbbd; border-radius: 10px; background: var(--panel); color: var(--green); cursor: pointer }
+#toggle-map:hover, #more-tools summary:hover, #toggle-map[aria-expanded="true"] { background: #dcebe1; border-color: var(--green) }
+.stage-tools svg { width: 21px; height: 21px }
 #more-tools { position: relative }
 #more-tools summary { list-style: none }
 #more-tools summary::-webkit-details-marker { display: none }
 #more-tools summary:focus-visible { outline: 2px solid var(--green); outline-offset: 3px }
 #more-tools .menu { position: absolute; top: calc(100% + 6px); right: 0; display: grid; gap: 4px; padding: 5px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 4px 12px #263d3726 }
-#more-tools .menu button { min-height: 36px; padding: 5px 10px; white-space: nowrap; font-size: .85rem; text-align: left }
+#more-tools .menu-heading { padding: 5px 10px; font-weight: 750; white-space: nowrap }
+#more-tools .menu-heading .build { display: block; font-weight: 500 }
+#more-tools .menu button { min-height: 40px; padding: 6px 10px; white-space: nowrap; font-size: .85rem; text-align: left; display: flex; align-items: center; gap: 8px }
+#more-tools .menu button svg { width: 18px; height: 18px; flex: none }
 #debug[aria-pressed="true"] { color: var(--accent); background: #f6e5d7; border-color: var(--accent) }
 #debug[aria-pressed="true"]::before { content: '✓ ' }
 #more-tools:has(#debug[aria-pressed="true"]) summary { color: var(--accent); border-color: var(--accent) }
-.controls { padding: 11px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); display: grid; grid-template-columns: minmax(0, 1fr) minmax(230px, .75fr) auto; gap: 12px; align-items: center }
+.controls { flex: 0 0 auto; min-width: 0; padding: 9px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); display: grid; grid-template-columns: minmax(0, 1fr) minmax(200px, .75fr) auto; gap: 9px; align-items: center }
 .section-label { font-size: 11px; color: var(--quiet); font-weight: 800; letter-spacing: .06em; text-transform: uppercase; margin: 0 0 6px }
 .inventory-heading { display: flex; justify-content: space-between; align-items: center; gap: 5px; margin-bottom: 6px }
 .inventory-heading .section-label { margin: 0 }
 #tray-nav { display: flex; align-items: center; gap: 5px; color: var(--quiet); font-size: .72rem; white-space: nowrap }
 #tray-nav[hidden] { display: none }
 #tray-nav button { min-height: 32px; width: 32px; padding: 0 }
-#cards { display: flex; gap: 6px; align-items: stretch; min-width: 0; touch-action: none }
-.card { flex: 1 1 58px; min-width: 0; height: 68px; min-height: 0; padding: 5px 3px; border-radius: 8px; display: flex; flex-direction: column; align-items: center; justify-content: center; white-space: nowrap; gap: 1px; user-select: none; touch-action: none }
+#cards { display: flex; gap: 5px; align-items: stretch; min-width: 0; touch-action: none }
+.card-slot { position: relative; flex: 1 1 58px; min-width: 0 }
+.card { width: 100%; min-width: 0; height: 60px; min-height: 0; padding: 3px 2px; border-radius: 8px; display: flex; flex-direction: column; align-items: center; justify-content: center; white-space: nowrap; gap: 1px; user-select: none; touch-action: none }
 .card strong { font-size: 12px; line-height: 1.2 }
 .card small { font-size: 10px; line-height: 1.2; color: var(--quiet); font-variant-numeric: tabular-nums }
 .card .icon { font-size: 20px; line-height: 24px; font-weight: 800 }
 .card[aria-pressed="true"] { background: #f6e5d7; border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent) }
 .card.placed .icon { color: var(--green) }
 .card[aria-pressed="true"] .icon { color: var(--accent) }
-.fuse { border-left: 1px solid var(--line); padding-left: 12px; min-width: 0 }
-.fuse-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 1px }
-.fuse-heading .section-label { margin: 0 }
-#fuse-value { font-size: 23px; font-weight: 800; letter-spacing: -.05em; font-variant-numeric: tabular-nums }
-.fuse-row { display: flex; align-items: center; gap: 7px }
-.fuse-row button { width: 42px; min-height: 42px; padding: 3px; font-size: 19px; flex: none }
+.card:disabled { opacity: 1 }
+.card.fired { background: #e6efe7; color: var(--green) }
+#remove { position: absolute; top: -3px; right: -3px; width: 28px; min-height: 28px; padding: 0; border-radius: 50%; color: var(--accent); background: var(--panel); border-color: #ddaf9e; font-size: 17px; line-height: 1; z-index: 1 }
+.fuse { min-width: 0 }
+#fuse-value { font-size: clamp(16px, 2.2vw, 22px); font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 55px; text-align: right; flex: none }
+.fuse-row { display: flex; align-items: center; gap: 6px }
+.fuse-row button { width: 42px; min-height: 42px; padding: 3px; font-size: 20px; flex: none }
 input[type=range] { width: 100%; min-width: 0; height: 34px; margin: 0; accent-color: var(--accent); touch-action: none; cursor: pointer }
-.subrow { display: flex; justify-content: space-between; align-items: center; gap: 3px; font-size: 10px; color: var(--quiet); font-variant-numeric: tabular-nums }
-#remove { font-size: 11px; min-height: 26px; padding: 2px 6px; background: transparent }
-.actions { display: flex; flex-direction: column; gap: 6px; min-width: 135px }
-#run { background: var(--green); color: white; border: 1px solid var(--green); font-size: .95rem; min-height: 46px; white-space: nowrap }
+.actions { display: flex; align-items: center; gap: 6px }
+.primary { background: var(--green); color: white; border: 1px solid var(--green); min-height: 42px; white-space: nowrap }
 #run.tutorial-ready { box-shadow: 0 0 0 3px #8ac5a5 }
-#clear { font-size: .78rem; min-height: 36px }
+#clear { font-size: .8rem; white-space: nowrap }
+#run { min-width: 100px }
+#run-panel { grid-column: 2/-1; display: flex; align-items: center; justify-content: space-between; gap: 8px }
+#clock, #map-clock { font-weight: 750; font-size: 1.25rem; font-variant-numeric: tabular-nums; white-space: nowrap }
+#result-panel { grid-column: 1/-1; display: flex; justify-content: space-between; align-items: center; gap: 10px }
+#result-title { color: var(--ink); margin: 0 0 3px; font: 700 clamp(22px, 3.5vw, 34px)/1.1 Georgia, serif }
+#result-panel.won #result-title { color: var(--green) }
+#result-detail { margin: 0; font-size: .85rem; color: var(--quiet); font-weight: 650; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline }
+#result-detail span { white-space: nowrap }
+#result-panel .actions { justify-content: flex-end; flex-wrap: wrap }
 dialog { color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; width: min(520px, calc(100% - 24px)); padding: 20px }
 dialog::backdrop { background: #263d3766 }
 dialog h2 { margin: 0 0 10px; font-size: 1.25rem }
@@ -132,104 +138,116 @@ dialog h2 { margin: 0 0 10px; font-size: 1.25rem }
 #open-code-feedback { color: var(--accent); margin: 10px 0 0; font-size: .85rem; overflow-wrap: anywhere }
 #open-code-feedback:empty { display: none }
 #load-code { color: white; background: var(--green); border-color: var(--green) }
-@media (max-width: 1050px) {
-  #cards.many { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px }
-  #cards.many .card { height: 48px }
-  #cards.many .icon { font-size: 17px; line-height: 18px }
-}
 @media (max-width: 800px) {
-  main { gap: 8px; padding: 10px 12px max(10px, env(safe-area-inset-bottom)) }
-  header { inset: 7px 7px auto; gap: 6px }
-  .stage { --map-top: 89px }
-  .game-meta { gap: 5px }
-  .build { font-size: .64rem }
-  .level-nav { gap: 4px }
-  .level-heading { gap: 7px }
-  .level-nav button { width: 34px; min-height: 32px }
-  #level-number { font-size: .85rem; min-width: 44px }
-  #share, #open-code, #more-tools summary { width: 36px; height: 34px }
-  .stage-tools svg { width: 19px; height: 19px }
-  .controls { grid-template-columns: minmax(0, 1fr) auto; gap: 7px 12px; padding: 9px }
-  .inventory { grid-column: 1/-1 }
-  .card { height: 57px }
-  .fuse { border: 0; padding: 0 }
-  .actions { min-width: 105px }
-  .map { width: 132px; padding: 5px; right: 7px }
-  .map.tall { width: 92px; height: min(172px, max(66px, calc(100% - var(--map-top) - 48px))) }
-  #map { height: 48px }
-  .map label { font-size: 10px }
-  #level-hint { max-width: calc(100% - 140px); font-size: .73rem }
-  .stage-status { inset: auto 7px 7px }
-  #status, #clock { font-size: .72rem; padding: 5px 7px }
-  .stage-tools { gap: 4px }
+  main { gap: 6px; padding: max(6px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)) }
+  header { gap: 5px }
+  header h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+  .level-nav { gap: 2px }
+  .level-nav button { width: 36px }
+  .level-heading { gap: 5px }
+  #level-number { font-size: .82rem }
+  .stage-tools { gap: 5px }
+  .controls { grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 7px }
+  .card { height: 55px }
+  #cards.many .card strong { font-size: 11px }
+  #cards.many .bomb-prefix { display: none }
+  #cards.many .card .icon { font-size: 17px; line-height: 19px }
+  #cards { gap: 4px }
+  #run-panel { grid-column: 1/-1 }
+  #planning-actions #run { flex: 1 }
+  #planning-actions #clear { flex: none }
+  #result-panel { flex-direction: column; align-items: stretch }
+  #result-panel .actions { justify-content: stretch }
+  #result-panel .actions button { flex: 1; padding-inline: 8px; font-size: .85rem }
+  .map-actions button { padding-inline: 8px; font-size: .8rem; white-space: nowrap }
 }
 @media (max-height: 540px) and (orientation: landscape) {
-  main { padding: 5px 9px; gap: 5px }
-  header { inset: 7px 7px auto; grid-template-columns: auto minmax(0, 1fr) auto; gap: 7px }
-  h1 { font-size: 23px }
-  .game-meta { gap: 5px }
-  .stage-tools { grid-column: 3; grid-row: 1 }
-  .level-nav { grid-column: 2; grid-row: 1 }
-  .stage { --map-top: 52px }
-  #level-title { font-size: 16px }
-  #share, #open-code, #more-tools summary { width: 36px; height: 34px }
-  .controls { grid-template-columns: minmax(0, 1fr) minmax(160px,.75fr) auto; padding: 5px }
-  .inventory { grid-column: auto }
-  .card { height: 55px }
-  .section-label { margin-bottom: 2px }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) clamp(210px, 30vw, 290px); grid-template-rows: auto auto minmax(0, 1fr); padding: max(5px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(5px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); gap: 5px }
+  header { grid-column: 1/-1; grid-row: 1 }
+  #level-hint { grid-column: 1/-1; grid-row: 2 }
+  .stage { grid-column: 1; grid-row: 3 }
+  .controls { grid-column: 2; grid-row: 3; grid-template-columns: minmax(0, 1fr); align-content: start; align-items: start; gap: 6px; padding: 6px; overflow-y: auto; min-height: 0 }
+  #cards.many { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) }
+  .card { height: 52px }
+  #cards.many .bomb-prefix { display: none }
+  #cards .card strong { font-size: 11px }
+  #planning-actions #run { flex: 1 }
+  #run-panel { grid-column: 1/-1 }
+  #result-panel { flex-direction: column; align-items: stretch }
+  #result-panel .actions button { flex: 1 }
+  #map-panel { grid-template-columns: minmax(0, 1fr); align-items: start }
+  #map, #map-panel.tall #map { height: clamp(85px, 40dvh, 180px) }
+  .map-actions { flex-direction: row; flex-wrap: wrap }
+  .map-actions button { flex: 1 }
 }
-@media (max-width: 360px) {
-  h1 { font-size: 21px }
-  .game-meta { flex-wrap: wrap; column-gap: 5px; row-gap: 0 }
-  .level-nav button { width: 30px }
+@media (max-width: 360px) and (orientation: portrait) {
+  .level-nav button { width: 32px }
+  .level-heading { gap: 4px }
+  #level-title { font-size: 14px }
+  #toggle-map, #more-tools summary { width: 40px }
   .card strong { font-size: 11px }
+  #result-panel .actions button { padding-inline: 6px }
+}
+@media (max-height: 620px) and (orientation: portrait) {
+  .controls { gap: 5px; padding: 6px }
+  .card { height: 50px }
+  .inventory-heading { margin-bottom: 3px }
 }
 </style>
 </head>
 <body>
 <main>
+  <header>
+    <h1>Snail Mail</h1>
+    <nav class="level-nav" aria-label="Choose level">
+      <button id="prev" aria-label="Previous level"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 7-5 5 5 5"/></svg></button>
+      <div class="level-heading"><span id="level-number"></span><h2 id="level-title"></h2></div>
+      <button id="next" aria-label="Next level"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m10 7 5 5-5 5"/></svg></button>
+    </nav>
+    <div class="stage-tools" aria-label="Game tools">
+      <button id="toggle-map" aria-label="Show map" aria-controls="map-panel" aria-expanded="false" title="Show map"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2Zm6-2v16m6-14v16"/></svg></button>
+      <details id="more-tools">
+        <summary aria-label="More tools" title="More tools"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></summary>
+        <div class="menu">
+          <div class="menu-heading">Snail Mail <!-- Increment this build number for each commit that changes this file. --><span class="build">Build <span id="build-number">13</span></span></div>
+          <button id="share" title="Share current setup"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.6 10.5 15.4 6.5 M8.6 13.5 15.4 17.5"/><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/></svg>Share setup</button>
+          <button id="open-code" title="Open a shared puzzle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 19V5a1 1 0 0 1 1-1h5l3 3h8a1 1 0 0 1 1 1v2M3 19l3-9h16l-3 9Z"/></svg>Open puzzle</button>
+          <button id="debug" aria-pressed="false" title="Toggle debug overlays">Debug overlays</button>
+          <button id="credits" title="View game credits">Credits</button>
+        </div>
+      </details>
+    </div>
+  </header>
+  <p id="level-hint" hidden></p>
   <section class="stage" aria-label="Playfield">
     <canvas id="world" aria-label="Drag bombs here, or tap a bomb card and then the field. Drag empty space to pan."></canvas>
-    <header>
-      <div class="game-meta">
-        <h1>Snail Mail</h1>
-        <!-- Increment this build number for each commit that changes this file. -->
-        <span class="build">Build <span id="build-number">12</span></span>
-      </div>
-      <div class="stage-tools" aria-label="Game tools">
-        <button id="share" aria-label="Share setup" title="Share current setup"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.6 10.5 15.4 6.5 M8.6 13.5 15.4 17.5"/><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/></svg></button>
-        <button id="open-code" aria-label="Open share code or link" title="Open a shared puzzle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 19V5a1 1 0 0 1 1-1h5l3 3h8a1 1 0 0 1 1 1v2M3 19l3-9h16l-3 9Z"/></svg></button>
-        <details id="more-tools">
-          <summary aria-label="More tools" title="More tools"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></summary>
-          <div class="menu"><button id="debug" aria-pressed="false" title="Toggle debug overlays">Debug overlays</button><button id="credits" title="View game credits">Credits</button></div>
-        </details>
-      </div>
-      <nav class="level-nav" aria-label="Choose level">
-        <button id="prev" aria-label="Previous level"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 7-5 5 5 5"/></svg></button>
-        <div class="level-heading"><span id="level-number"></span><h2 id="level-title"></h2></div>
-        <button id="next" aria-label="Next level"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m10 7 5 5-5 5"/></svg></button>
-      </nav>
-      <p id="level-hint" hidden></p>
-    </header>
-    <div class="map" id="map-panel">
-      <label for="map">Map <span>Drag to pan</span></label>
-      <canvas id="map" aria-label="Level overview and camera position. Double tap to recenter."></canvas>
-      <button id="recenter" aria-label="Recenter on snail" title="Recenter on snail"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="7.5"/><path d="M12 1v3.5M12 19.5V23M1 12h3.5M19.5 12H23"/><circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none"/></svg></button>
-    </div>
-    <div id="victory" class="victory" hidden><div aria-hidden="true">✓</div><h2>Delivered!</h2><p id="victory-detail"></p></div>
-    <div class="stage-status"><div id="status" role="status" aria-live="polite"></div><div id="clock">0.00 s</div></div>
   </section>
+  <div id="status" class="sr-only" role="status" aria-live="polite"></div>
   <section class="controls" aria-label="Round controls">
-    <div class="inventory">
-      <div class="inventory-heading"><p class="section-label">Bomb tray · drag to place</p><div id="tray-nav" hidden><button id="tray-prev" aria-label="Previous bomb cards">‹</button><span id="tray-page"></span><button id="tray-next" aria-label="Next bomb cards">›</button></div></div>
+    <div id="inventory" class="inventory">
+      <div class="inventory-heading"><p class="section-label" id="tray-label">Bomb tray · drag to place</p><div id="tray-nav" hidden><button id="tray-prev" aria-label="Previous bomb cards">‹</button><span id="tray-page"></span><button id="tray-next" aria-label="Next bomb cards">›</button></div></div>
       <div id="cards"></div>
+      <button id="remove" title="Remove selected bomb" aria-label="Remove selected bomb" hidden>×</button>
     </div>
-    <div class="fuse">
-      <div class="fuse-heading"><label class="section-label" for="fuse" id="fuse-label">Bomb fuse</label><output id="fuse-value" for="fuse">0.10 s</output></div>
-      <div class="fuse-row"><button id="minus" aria-label="Decrease fuse by 0.01 seconds">−</button><input id="fuse" type="range" min="10" max="300" step="1" value="10"><button id="plus" aria-label="Increase fuse by 0.01 seconds">+</button></div>
-      <div class="subrow"><span>0.10 s</span><button id="remove">Remove bomb</button><span id="fuse-max">3.00 s</span></div>
+    <div id="fuse-panel" class="fuse">
+      <label class="sr-only" for="fuse" id="fuse-label">Bomb fuse</label>
+      <div class="fuse-row"><button id="minus" aria-label="Decrease fuse by 0.01 seconds">−</button><input id="fuse" type="range" min="10" max="300" step="1" value="10"><button id="plus" aria-label="Increase fuse by 0.01 seconds">+</button><output id="fuse-value" for="fuse">0.10 s</output></div>
     </div>
-    <div class="actions"><button id="run">▶ Play</button><button id="clear">Clear bombs</button></div>
+    <div id="planning-actions" class="actions"><button id="clear">Clear bombs</button><button id="run" class="primary">▶ Play</button></div>
+    <div id="run-panel" hidden><div id="clock">0.00 s</div><button id="stop">■ Stop</button></div>
+    <div id="result-panel" hidden>
+      <div><h2 id="result-title">Delivered!</h2><p id="result-detail"><span id="result-bombs"></span><span id="result-time"></span></p></div>
+      <div class="actions"><button id="edit">Edit solution</button><button id="replay">Replay</button><button id="next-level" class="primary">Next level →</button></div>
+    </div>
+    <div id="map-panel" hidden>
+      <div class="map-view"><label for="map">Map <span>Drag to pan</span></label><canvas id="map" aria-label="Level overview and camera position. Double tap to recenter."></canvas></div>
+      <div class="map-actions">
+        <div id="map-clock" hidden>0.00 s</div>
+        <button id="recenter" aria-label="Recenter on snail" title="Recenter on snail"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="7.5"/><path d="M12 1v3.5M12 19.5V23M1 12h3.5M19.5 12H23"/><circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none"/></svg>Recenter</button>
+        <button id="close-map">Close map</button>
+        <button id="map-stop" hidden>■ Stop</button>
+      </div>
+    </div>
   </section>
 </main>
 <svg id="tutorial-ghost" viewBox="0 0 30 30" aria-hidden="true" hidden><path d="M15 10q5-5 1-9" fill="none" stroke="#777b76" stroke-width="2" stroke-linecap="round"/><circle cx="15" cy="19" r="10" fill="#364842" stroke="#f8f5e7" stroke-width="1.5"/></svg>
@@ -970,12 +988,14 @@ function decodeShare(input) {
 const $ = id => document.getElementById(id);
 const canvas = $('world'), mapCanvas = $('map');
 const ctx = canvas.getContext('2d'), mapCtx = mapCanvas.getContext('2d');
+const removeButton = $('remove');
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const coarsePointer = matchMedia('(pointer: coarse)');
 const camera = {x: 0, y: 0, tx: 0, ty: 0, vx: 0, vy: 0, scale: 1, w: 1, h: 1};
 let cameraCarry = 0;
 let sessionLevels = [...LEVELS];
 let levelIndex = 0, level, bombs, round, selected = 0, armed = true, mode = 'plan';
+let mapOpen = false;
 const TRAY_SIZE = 6;
 let trayPage = 0;
 let previousTrace = [], follow = true, dirty = true, preview = null;
@@ -994,14 +1014,15 @@ function loadLevel(index, plan = null) {
   bombs = plan ? structuredClone(plan) : initialPlan(level);
   tutorialEngaged = false; tutorialStart = performance.now();
   resetAntennae();
-  selected = 0; trayPage = 0; armed = !bombs.some(b => b.x !== null); previousTrace = []; mode = 'plan'; round = makeRound(level, bombs); resultStart = null;
-  $('level-number').textContent = levelIndex >= LEVELS.length ? 'Custom' : `${levelIndex + 1} / ${sessionLevels.length}`;
+  selected = 0; trayPage = 0; armed = !bombs.some(b => b.x !== null); previousTrace = []; mode = 'plan'; mapOpen = false; round = makeRound(level, bombs); resultStart = null;
+  $('level-number').textContent = levelIndex >= LEVELS.length ? 'Custom' : `${levelIndex + 1}/${sessionLevels.length}`;
   $('level-title').textContent = level.name;
+  $('level-title').title = level.name;
   $('level-hint').textContent = level.hint ?? ''; $('level-hint').hidden = !level.hint || tutorialLevel();
   $('prev').disabled = levelIndex === 0; $('next').disabled = levelIndex === sessionLevels.length - 1;
-  $('fuse').max = maxFuse(); $('fuse-max').textContent = seconds(maxFuse());
+  $('fuse').max = maxFuse();
   $('map-panel').classList.toggle('tall', level.height > level.width * 1.5);
-  buildCards(); resize(); recenter(true); updateControls();
+  buildCards(); updateControls(); resize(); recenter(true);
 }
 function buildCards() {
   const tray = $('cards'); tray.replaceChildren();
@@ -1012,11 +1033,12 @@ function buildCards() {
   $('tray-prev').disabled = trayPage === 0; $('tray-next').disabled = trayPage === pages - 1;
   $('tray-page').textContent = `${trayPage + 1}/${pages}`;
   for (const bomb of visible) {
+    const slot = document.createElement('div'); slot.className = 'card-slot';
     const card = document.createElement('button'); card.className = 'card'; card.dataset.bomb = bomb.id;
-    card.innerHTML = `<span class="icon">●</span><strong>Bomb ${bomb.id + 1}</strong><small></small>`;
+    card.innerHTML = `<span class="icon" aria-hidden="true">●</span><strong><span class="bomb-prefix">Bomb </span>${bomb.id + 1}</strong><small></small>`;
     card.addEventListener('pointerdown', e => startCard(e, bomb.id));
     card.addEventListener('click', e => { if (e.detail === 0 && mode === 'plan') selectBomb(bomb.id, true); });
-    tray.append(card);
+    slot.append(card); tray.append(slot);
   }
 }
 function selectBomb(id, place = false) {
@@ -1030,37 +1052,62 @@ function updateControls() {
   const planning = mode === 'plan', bomb = bombs[selected];
   const won = mode === 'result' && round.result === 'won';
   const label = levelIndex >= LEVELS.length ? 'Custom level' : `Level ${levelIndex + 1}`;
+  $('inventory').hidden = mapOpen || mode === 'result';
+  $('fuse-panel').hidden = mapOpen || !planning;
+  $('planning-actions').hidden = mapOpen || !planning;
+  $('run-panel').hidden = mapOpen || mode !== 'run';
+  $('result-panel').hidden = mapOpen || mode !== 'result';
+  $('map-panel').hidden = !mapOpen;
+  $('map-stop').hidden = mode !== 'run';
+  $('map-clock').hidden = mode !== 'run';
+  $('toggle-map').setAttribute('aria-expanded', String(mapOpen));
+  $('toggle-map').setAttribute('aria-label', mapOpen ? 'Close map' : 'Show map');
+  $('toggle-map').title = mapOpen ? 'Close map' : 'Show map';
+  $('tray-label').textContent = planning ? 'Bomb tray · drag to place' : 'Bomb countdowns';
   for (const card of $('cards').querySelectorAll('[data-bomb]')) {
     const b = bombs[Number(card.dataset.bomb)];
     const runtimeBomb = round.bombs.find(other => other.id === b.id);
+    const fired = !planning && runtimeBomb?.fired;
     card.classList.toggle('placed', b.x !== null);
-    card.querySelector('.icon').textContent = runtimeBomb?.fired && !planning ? '✳' : b.x !== null ? '✓' : '●';
+    card.classList.toggle('fired', Boolean(fired));
+    card.querySelector('.icon').textContent = fired ? '✳︎' : b.x !== null ? '✓' : '●';
     card.setAttribute('aria-pressed', String(b.id === selected && planning));
     const remaining = planning ? b.fuse : Math.max(0, b.fuse - round.tick);
-    card.querySelector('small').textContent = b.x === null ? seconds(b.fuse) : runtimeBomb?.fired && !planning ? 'Fired' : seconds(remaining);
+    const caption = fired ? 'Fired' : !planning && b.x === null ? 'Unused' : seconds(remaining);
+    card.querySelector('small').textContent = caption;
+    card.setAttribute('aria-label', `Bomb ${b.id + 1}, ${caption}`);
     card.disabled = !planning;
+    if (b.id === selected && removeButton.parentElement !== card.parentElement) card.parentElement.append(removeButton);
   }
   $('fuse-label').textContent = `Bomb ${selected + 1} fuse`;
   $('fuse-value').textContent = seconds(bomb.fuse); $('fuse').value = bomb.fuse;
   $('fuse').disabled = !planning; $('minus').disabled = !planning || bomb.fuse <= 10; $('plus').disabled = !planning || bomb.fuse >= maxFuse();
-  $('remove').disabled = !planning || bomb.x === null;
+  removeButton.hidden = !planning || bomb.x === null;
+  removeButton.setAttribute('aria-label', `Remove bomb ${selected + 1}`);
   $('run').disabled = planning && !bombs.some(b => b.x !== null);
-  $('run').textContent = won ? (levelIndex === sessionLevels.length - 1 ? '↺ Replay solution' : 'Next level →') :
-    mode === 'run' ? '■ Stop round' : mode === 'result' ? '↺ Try again' : '▶ Play';
   $('run').classList.toggle('tutorial-ready', tutorialLevel() && planning && !$('run').disabled);
-  $('clear').textContent = won ? 'Edit solution' : 'Clear bombs';
-  $('clear').disabled = !won && (!planning || !bombs.some(b => b.x !== null));
-  $('victory').hidden = !won;
-  if (won) {
+  $('clear').disabled = !planning || !bombs.some(b => b.x !== null);
+  if (mode === 'result') {
     const count = round.bombs.filter(b => b.fired).length;
-    $('victory-detail').textContent = `${label} complete · ${count} bomb${count === 1 ? '' : 's'} fired · ${seconds(round.tick)}`;
+    const hasNext = won && levelIndex < sessionLevels.length - 1;
+    $('result-panel').classList.toggle('won', won);
+    $('result-title').textContent = {won: '✓ Delivered!', fell: 'Lost in transit', missed: 'Delivery missed'}[round.result];
+    $('result-bombs').textContent = `${count} bomb${count === 1 ? '' : 's'} fired`;
+    $('result-time').textContent = `· ${seconds(round.tick)}`;
+    $('edit').textContent = won ? 'Edit solution' : 'Edit bombs';
+    $('edit').classList.toggle('primary', !won);
+    $('replay').hidden = !won;
+    $('replay').classList.toggle('primary', won && !hasNext);
+    $('next-level').hidden = !hasNext;
   }
-  canvas.classList.toggle('armed', planning && armed);
+  canvas.classList.toggle('armed', planning && armed && !mapOpen);
   let message = armed ? (coarsePointer.matches ? 'Aim above your finger · two fingers to pan' : 'Click to place · right-drag to pan') : 'Drag bombs to move them · drag empty space to pan';
   if (mode === 'run') message = 'Delivery in progress…';
-  if (mode === 'result') message = {won: `Delivered! ${label} complete.`, fell: 'Lost in transit. Adjust the bombs and try again.', missed: 'Delivery missed. Adjust the bombs and try again.'}[round.result];
+  if (mode === 'result') message = {won: `Delivered! ${label} complete. ${$('result-bombs').textContent} in ${seconds(round.tick)}.`, fell: 'Lost in transit. Adjust the bombs and try again.', missed: 'Delivery missed. Adjust the bombs and try again.'}[round.result];
+  if (mapOpen) message = 'Map open · drag to pan or double tap to recenter';
   if ($('status').textContent !== message) $('status').textContent = message;
   $('clock').textContent = seconds(round.tick);
+  $('map-clock').textContent = seconds(round.tick);
   change();
 }
 function setFuse(value) { bombs[selected].fuse = clamp(Math.round(value), 10, maxFuse()); updateControls(); }
@@ -1068,13 +1115,13 @@ function returnToPlanning() {
   cancelGesture();
   if (mode === 'run') stepAntennae(0, 0, brakingKick(round.snail.vx, 0), brakingKick(round.snail.vy, 0));
   previousTrace = round.trace.slice(); round = makeRound(level, bombs);
-  mode = 'plan'; armed = false; resultStart = null; recenter(true); updateControls();
+  mode = 'plan'; mapOpen = false; armed = false; resultStart = null; updateControls(); resize(); recenter(true);
 }
 function startRound() {
   cancelGesture();
   resetAntennae();
-  round = makeRound(level, bombs); mode = 'run'; resultStart = null; accumulation = 0; lastFrame = performance.now(); recenter(true);
-  updateControls();
+  round = makeRound(level, bombs); mode = 'run'; mapOpen = false; resultStart = null; accumulation = 0; lastFrame = performance.now();
+  updateControls(); resize(); recenter(true);
 }
 function changeTrayPage(direction) {
   cancelGesture();
@@ -1087,39 +1134,44 @@ $('tray-next').addEventListener('click', () => changeTrayPage(1));
 $('fuse').addEventListener('input', e => setFuse(Number(e.target.value)));
 $('minus').addEventListener('click', () => setFuse(bombs[selected].fuse - 1));
 $('plus').addEventListener('click', () => setFuse(bombs[selected].fuse + 1));
-$('remove').addEventListener('click', () => { Object.assign(bombs[selected], {x: null, y: null}); armed = true; tutorialEngaged = false; tutorialStart = performance.now(); updateControls(); });
+removeButton.addEventListener('click', () => { Object.assign(bombs[selected], {x: null, y: null}); armed = true; tutorialEngaged = false; tutorialStart = performance.now(); updateControls(); });
 $('clear').addEventListener('click', () => {
-  if (mode === 'result' && round.result === 'won') returnToPlanning();
-  else { bombs.forEach(b => Object.assign(b, {x: null, y: null})); previousTrace = []; armed = true; tutorialEngaged = false; tutorialStart = performance.now(); updateControls(); }
+  bombs.forEach(b => Object.assign(b, {x: null, y: null})); previousTrace = []; armed = true; tutorialEngaged = false; tutorialStart = performance.now(); updateControls();
 });
+function setMapOpen(open) {
+  cancelGesture(); mapOpen = open; mapPress = null; mapTap = null;
+  updateControls();
+  if (mapOpen) sizeCanvas(mapCanvas, mapCtx);
+  else $('toggle-map').focus({preventScroll: true});
+}
+$('toggle-map').addEventListener('click', () => setMapOpen(!mapOpen));
+$('close-map').addEventListener('click', () => setMapOpen(false));
 const moreTools = $('more-tools');
-$('debug').addEventListener('click', () => {
-  debug = !debug; $('debug').setAttribute('aria-pressed', String(debug)); moreTools.open = false;
-  moreTools.querySelector('summary').focus({preventScroll: true}); change();
-});
-$('credits').addEventListener('click', () => {
+function closeMoreTools() {
   moreTools.open = false;
   moreTools.querySelector('summary').focus({preventScroll: true});
+}
+$('debug').addEventListener('click', () => {
+  debug = !debug; $('debug').setAttribute('aria-pressed', String(debug)); closeMoreTools(); change();
+});
+$('credits').addEventListener('click', () => {
+  closeMoreTools();
   $('credits-dialog').showModal();
 });
 document.addEventListener('pointerdown', e => { if (!moreTools.contains(e.target)) moreTools.open = false; });
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && moreTools.open) { moreTools.open = false; moreTools.querySelector('summary').focus(); }
+  if (e.key !== 'Escape' || document.querySelector('dialog[open]')) return;
+  if (moreTools.open) closeMoreTools();
+  else if (mapOpen) setMapOpen(false);
 });
 $('prev').addEventListener('click', () => loadLevel(levelIndex - 1));
 $('next').addEventListener('click', () => loadLevel(levelIndex + 1));
-$('run').addEventListener('click', () => {
-  if (mode === 'result' && round.result === 'won') {
-    if (levelIndex === sessionLevels.length - 1) startRound();
-    else loadLevel(levelIndex + 1);
-    return;
-  }
-  if (mode !== 'plan') {
-    returnToPlanning();
-    return;
-  }
-  startRound();
-});
+$('run').addEventListener('click', startRound);
+$('stop').addEventListener('click', returnToPlanning);
+$('map-stop').addEventListener('click', returnToPlanning);
+$('edit').addEventListener('click', returnToPlanning);
+$('replay').addEventListener('click', startRound);
+$('next-level').addEventListener('click', () => loadLevel(levelIndex + 1));
 
 function makeShareLink(code) {
   const url = new URL(location.href);
@@ -1153,7 +1205,9 @@ function openShareFromLocation() {
     if (errorDialog.open) errorDialog.close();
   } catch (error) {
     $('status').textContent = 'Could not open share link';
+    $('share-error-title').textContent = 'Could not open share link';
     $('share-error-reason').textContent = error.message;
+    $('share-error-help').hidden = false;
     if (!errorDialog.open) errorDialog.showModal();
   }
 }
@@ -1169,12 +1223,17 @@ function updateShareDialog() {
   $('share-feedback').textContent = '';
 }
 $('share').addEventListener('click', () => {
+  closeMoreTools();
   try {
     sharingPacket = encodePlan(level, bombs);
     updateShareDialog();
     $('share-dialog').showModal();
   } catch (error) {
     $('status').textContent = `Cannot share: ${error.message}`;
+    $('share-error-title').textContent = 'Could not share setup';
+    $('share-error-reason').textContent = error.message;
+    $('share-error-help').hidden = true;
+    $('share-error-dialog').showModal();
   }
 });
 $('share-compact').addEventListener('click', () => { sharingEncoding = 'compact'; updateShareDialog(); });
@@ -1189,6 +1248,7 @@ $('copy-share').addEventListener('click', async () => {
 });
 $('close-share').addEventListener('click', () => $('share-dialog').close());
 $('open-code').addEventListener('click', () => {
+  closeMoreTools();
   $('open-code-input').value = '';
   $('open-code-feedback').textContent = '';
   $('open-code-dialog').showModal();
@@ -1281,11 +1341,17 @@ function sizeCanvas(element, context) {
   return {w: r.width, h: r.height};
 }
 function resize() {
-  Object.assign(camera, sizeCanvas(canvas, ctx)); sizeCanvas(mapCanvas, mapCtx);
+  const centerX = camera.x + camera.w / camera.scale / 2;
+  const centerY = camera.y + camera.h / camera.scale / 2;
+  Object.assign(camera, sizeCanvas(canvas, ctx));
   camera.scale = clamp(camera.h / 500, .55, 1.45);
-  if (follow) recenter(true); else limitCamera();
+  camera.x = centerX - camera.w / camera.scale / 2;
+  camera.y = centerY - camera.h / camera.scale / 2;
+  limitCamera();
+  if (follow) recenter();
 }
 new ResizeObserver(() => { resize(); }).observe(canvas);
+new ResizeObserver(() => { if (mapOpen) { sizeCanvas(mapCanvas, mapCtx); change(); } }).observe(mapCanvas);
 const pointers = new Map();
 let gesture = null;
 function cancelGesture() { gesture = null; pointers.clear(); preview = null; change(); }
@@ -1325,7 +1391,7 @@ function updatePreview(p) {
 canvas.addEventListener('pointerdown', e => {
   if (e.button !== 0 && e.button !== 1 && e.button !== 2) return;
   capture(e);
-  if (pointers.size > 1 || mode !== 'plan' || e.button !== 0) { beginPan(); return; }
+  if (pointers.size > 1 || mode !== 'plan' || mapOpen || e.button !== 0) { beginPan(); return; }
   limitCamera();
   const hit = bombAt(point(e));
   const offset = local(point(e)).y < 65 ? 65 : -65;
@@ -1379,6 +1445,7 @@ function mapGeometry() {
 }
 function panMap(e) {
   const m = mapGeometry(), r = mapCanvas.getBoundingClientRect(); follow = false;
+  if (!m.scale) return;
   camera.x = (e.clientX - r.left - m.x) / m.scale - camera.w / camera.scale / 2;
   camera.y = (e.clientY - r.top - m.y) / m.scale - camera.h / camera.scale / 2; limitCamera();
 }
@@ -1670,7 +1737,7 @@ function drawTutorial() {
 }
 function animateTutorial(now) {
   const ghost = $('tutorial-ghost');
-  if (!tutorialLevel() || mode !== 'plan' || bombs[0].x !== null || tutorialEngaged || reducedMotion || gesture || document.querySelector('dialog[open]')) {
+  if (!tutorialLevel() || mode !== 'plan' || mapOpen || bombs[0].x !== null || tutorialEngaged || reducedMotion || gesture || document.querySelector('dialog[open]')) {
     ghost.setAttribute('hidden', ''); return;
   }
   const card = $('cards').querySelector('[data-bomb="0"] .icon').getBoundingClientRect();
@@ -1741,8 +1808,8 @@ function drawCelebration(now) {
   if (reducedMotion || mode !== 'result' || round.result !== 'won' || resultStart === null) return;
   const tick = Math.floor(Math.max(0, now - resultStart) / TICK_MS);
   if (tick >= CELEBRATION_TICKS) return;
-  const card = $('victory').getBoundingClientRect(), field = canvas.getBoundingClientRect();
-  const centerX = card.left + card.width / 2 - field.left, centerY = card.top + card.height / 2 - field.top;
+  const centerX = (round.snail.x / UNIT - camera.x) * camera.scale;
+  const centerY = (round.snail.y / UNIT - camera.y) * camera.scale;
   const alpha = clamp((CELEBRATION_TICKS - tick) / 22, 0, 1);
   // Exact discrete ballistic motion, using the same fixed units, ticks and gravity.
   for (const p of deliveryParticles) {
@@ -1799,7 +1866,9 @@ function drawWorld(now) {
   }
 }
 function drawMap() {
+  if (!mapOpen) return;
   const m = mapGeometry(); mapCtx.fillStyle = '#e0ebe0'; mapCtx.fillRect(0, 0, m.w, m.h);
+  if (!m.scale) return;
   mapCtx.save(); mapCtx.translate(m.x, m.y); mapCtx.scale(m.scale, m.scale);
   for (const r of level.terrain) { mapCtx.fillStyle = COLORS.soilLine; mapCtx.fillRect(r.x, r.y, r.w, r.h); }
   const g = level.goal; mapCtx.fillStyle = COLORS.goal; mapCtx.fillRect(g.x, g.y, g.w, g.h);
@@ -1829,7 +1898,10 @@ function frame(now) {
       accumulation -= TICK_MS;
     }
     if (follow) recenter();
-    if (round.result) { mode = 'result'; resultStart = now; previousTrace = round.trace.slice(); }
+    if (round.result) {
+      mode = 'result'; mapOpen = false; resultStart = now; previousTrace = round.trace.slice();
+      if (round.result === 'won') recenter();
+    }
     updateControls();
   } else if (mode === 'result') {
     if (resultStart !== null) {
