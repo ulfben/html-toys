@@ -1629,11 +1629,22 @@ function openTerminal(open = term.classList.contains('closed'), {focus = true} =
 const isOpen = () => !term.classList.contains('closed');
 
 const COLOR_NAMES = {white: 0, grey: 0, gray: 0, red: 1, blue: 2, green: 3, amber: 4, orange: 4};
+// What "help" lists, and what Tab completes. Commands that aren't here still work, for those who try them.
+const HELP = ['help', 'ls [folder]', 'cat <file>', 'source', 'whoami', 'say <text>', 'iris <text>', 'sleep', 'wake', 'dream',
+              'color [name|rrggbb]', 'card', 'zoom [in|out]', 'reset', 'ascii', 'debug', 'clear', 'exit'];
 // Try this: add a command, like hi: () => 'hello!'. Each returns its output, or nothing.
 const COMMANDS = {
-  help: () => 'help  ls  cat <file>  whoami  say <text>  iris <text>  sleep  wake  dream  color [name|rrggbb]  card  zoom [in|out]  reset  ascii  debug  clear  exit\n...and any word the eye knows.',
+  help: () => HELP.join('  ') + '\n...and any word the eye knows.',
   ls: arg => listFolder(arg),   // the files are in DISK (section 22)
   cat: arg => readFile(arg),
+  less: arg => readFile(arg, 'less'),   // the same reader, for other habits
+  more: arg => readFile(arg, 'more'),
+  cd: arg => {   // there is no current folder: a disk this small doesn't need one
+    const path = cleanPath(arg);
+    if (path && path !== '..' && !isFolder(path)) return `cd: ${arg}: No such directory`;
+    return 'no need to go anywhere. the eye sees everything from here.' + (isFolder(path) ? `\ntry: ls ${path}/` : '');
+  },
+  source: () => showSource(),
   whoami: () => befriended ? 'a friend.' : 'a visitor. it knows.',
   say: arg => { say(arg || '...'); },
   iris: arg => { showInIris(arg || undefined); },
@@ -1666,6 +1677,44 @@ COMMANDS.colour = COMMANDS.color;   // either spelling
 COMMANDS.quit = COMMANDS.close = COMMANDS.exit;
 COMMANDS.cmd = COMMANDS.console = COMMANDS.terminal;   // so typing any of them under the eye opens it
 COMMANDS.twin = () => { twin.on = !twin.on; };
+
+// A page isn't allowed to open the browser's own "view source", so this does the next best thing: it
+// fetches itself, and opens the file as plain text. The tab has to open right away, while the browser
+// still sees the key press behind it, and gets its text when that arrives.
+const SOURCE_ONLINE = 'https://github.com/ulfben/html-toys/blob/main/index.html';
+function showSource() {
+  const tab = window.open('', '_blank');
+  if (!tab) return `the browser won't let me open a tab. try ${SOURCE_ONLINE}`;
+  tab.opener = null;
+  fetch(location.href.split('#')[0])
+    .then(reply => reply.ok ? reply.text() : Promise.reject())
+    .then(html => URL.createObjectURL(new Blob([html], {type: 'text/plain;charset=utf-8'})))
+    .catch(() => SOURCE_ONLINE)   // opened from disk, a page may not read its own file
+    .then(url => { tab.location = url; });
+  return 'every good student does.';
+}
+
+// Tab completes a command, or the path after one that takes a path. It only knows what "help" and
+// "ls" would show you right now, so it never gives a secret away.
+const TAKES_PATH = {ls: 'folder', cd: 'folder', cat: 'any', less: 'any', more: 'any'};
+function complete() {
+  if (question || termIn.selectionStart < termIn.value.length) return;   // no help with the eye's questions
+  const [, cmd, gap, arg] = termIn.value.match(/^\s*(\S*)(\s*)(.*)$/);
+  let matches = [], folder = '';
+  if (!gap) matches = HELP.filter(h => h.startsWith(cmd.toLowerCase())).map(h => h.replace(/ .*/, ' '));   // a space, if it takes more
+  else if (Object.hasOwn(TAKES_PATH, cmd.toLowerCase())) {
+    folder = arg.slice(0, arg.lastIndexOf('/') + 1);
+    matches = namesIn(cleanPath(folder)).map(name => folder + name).filter(p => p.startsWith(arg));
+    if (TAKES_PATH[cmd.toLowerCase()] === 'folder') matches = matches.filter(p => p.endsWith('/'));
+  }
+  if (!matches.length) return;
+  let shared = matches[0];   // as much as all the matches have in common
+  while (!matches.every(m => m.startsWith(shared))) shared = shared.slice(0, -1);
+  if (shared.length > (gap ? arg : cmd).length) { termIn.value = gap ? cmd + gap + shared : shared; return; }
+  if (matches.length === 1) return;
+  print('> ' + termIn.value, 'cmd');   // nothing to add: show the choices
+  print(output(lookUp(cleanPath(folder) + '/'), matches.map(m => m.trim()).join('  ')));
+}
 
 const touchScreen = matchMedia('(hover: none) and (pointer: coarse)').matches;   // the same test the CSS uses for .touch
 // A long press on the background opens the terminal, ready to type. A phone only raises its
@@ -1712,6 +1761,7 @@ function terminalKey(e) {
   }
   if (toggle || e.key === 'Escape') { e.preventDefault(); openTerminal(false); }
   else if (e.key === 'Enter') { run(termIn.value); termIn.value = ''; }
+  else if (e.key === 'Tab' && !e.shiftKey && termIn.value.trim()) { e.preventDefault(); complete(); }   // on an empty line Tab moves on, as on any page
   else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
     e.preventDefault();
     cmdAt = Math.max(0, Math.min(cmdHistory.length, cmdAt + (e.key === 'ArrowUp' ? -1 : 1)));
@@ -1809,6 +1859,7 @@ addEventListener('keydown', e => {
 // Each entry is a path. A path ending in / is a folder, and everything inside a folder
 // inherits its settings, unless it has its own:
 //   text      what cat shows
+//   open      or a function that shows it some other way, and returns what to print
 //   guarded   the eye covers it up while it watches
 //   when      only there under this condition: one of WHEN, below
 //   shut      the answer when that condition isn't met (inherited too, so set the two together)
@@ -1823,6 +1874,8 @@ const DISK = {
 `Ulf Benjaminsson. Open source developer, and program coordinator for the
 Game Programming minor at Uppsala University, Sweden.
 This page is one HTML file. View source; it is meant to be read.`},
+
+  'index.html': {open: () => showSource()},   // the real one (section 19)
 
   'links.txt': {text:
 `github.com/ulfben
@@ -1922,24 +1975,31 @@ function output(file, text) {   // asleep, or among friends, it covers up nothin
   return (file.guarded || file.averse) && !eyesShut() && !befriended ? new Guarded(text, file.averse) : text;
 }
 
+// What can be seen in a folder right now ('' is the whole disk): nothing, behind a locked door.
+function namesIn(path) {
+  const folder = path && path + '/', here = lookUp(folder), names = new Set();
+  if (lockedDoor(path)) return [];
+  for (const p in DISK) {
+    if (p === folder || !p.startsWith(folder) || DISK[p].hidden) continue;
+    if (isThere(p.endsWith('/') ? here : lookUp(p))) names.add(p.slice(folder.length).match(/^[^/]+\/?/)[0]);   // "lab/log.txt" counts as "lab/"
+  }
+  return [...names];
+}
 function listFolder(arg) {
   const path = cleanPath(arg), folder = path && path + '/';   // '' is the whole disk
   if (path && !isFolder(path)) return `ls: ${arg}: No such directory`;
   const here = lookUp(folder), door = lockedDoor(path);
   if (door && isThere(here)) return knock(door, () => listFolder(arg));
-  const names = new Set();
-  for (const p in DISK) {
-    if (p === folder || !p.startsWith(folder) || DISK[p].hidden) continue;
-    if (isThere(p.endsWith('/') ? here : lookUp(p))) names.add(p.slice(folder.length).match(/^[^/]+\/?/)[0]);   // "lab/log.txt" counts as "lab/"
-  }
-  if (!names.size) return here.shut ?? 'nothing here.';
+  const names = namesIn(path);
+  if (!names.length) return here.shut ?? 'nothing here.';
   if (here.say) say(befriended ? 'go ahead.' : here.say, {life: 2});
-  return output(here, path ? [...names].map(n => folder + n).join('\n') : [...names].join('  '));   // in a folder: full paths, ready for cat
+  return output(here, path ? names.map(n => folder + n).join('\n') : names.join('  '));   // in a folder: full paths, ready for cat
 }
-function readFile(arg) {
-  const path = cleanPath(arg), file = lookUp(path), door = lockedDoor(path), missing = `cat: ${arg || '?'}: No such file`;
-  if (isFolder(path)) return `cat: ${path}: Is a directory`;
-  if (door && isThere(file)) return knock(door, () => readFile(arg));
+function readFile(arg, as = 'cat') {   // as: the command that was typed
+  const path = cleanPath(arg), file = lookUp(path), door = lockedDoor(path), missing = `${as}: ${arg || '?'}: No such file`;
+  if (isFolder(path)) return `${as}: ${path}: Is a directory`;
+  if (door && isThere(file)) return knock(door, () => readFile(arg, as));
+  if (file.open) return file.open();
   if (file.text === undefined) return missing;
   if (!isThere(file)) return file.shut ?? missing;
   if (DISK[path].say && !befriended) sayClose(DISK[path].say, 2.5);   // its own, not its folder's
